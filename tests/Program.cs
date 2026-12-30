@@ -43,6 +43,8 @@ try
     client.DefaultRequestHeaders.Remove("Origin");
     client.DefaultRequestHeaders.Host = null;
     Check((await client.GetStringAsync("/")).Contains("Bookcase"), "Web assets");
+    Check((await client.GetStringAsync("/favicon.svg")).Contains("<svg"), "SVG favicon");
+    Check((await client.GetByteArrayAsync("/favicon.ico")).Length > 0, "ICO fallback");
     await Send("/api/shelves", new { name = "Test" }, 403, ui: false);
     client.DefaultRequestHeaders.Add("Origin", "https://invalid.example");
     await Send("/api/catalog", status: 403);

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild web/main.jsx --bundle --minify --outfile=wwwroot/main.js && cp web/index.html wwwroot/",
+    "build": "esbuild web/main.jsx --bundle --minify --outfile=wwwroot/main.js && cp web/index.html web/favicon.svg web/favicon.ico wwwroot/",
     "test": "esbuild tests/web.mjs --bundle --platform=node --format=cjs --packages=external --outfile=node_modules/.bookcase-test.cjs && node node_modules/.bookcase-test.cjs",
     "format": "prettier --write web tests/*.mjs package.json"
   },

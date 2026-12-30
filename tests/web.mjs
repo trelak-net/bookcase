@@ -45,6 +45,8 @@ for (const type of ["loan", "edit", "add", "scan", "copy", "review", "shelf"]) {
 }
 if (process.argv[2]) {
   const html = fs.readFileSync(process.argv[2], "utf-8");
+  const icon = fs.readFileSync("web/favicon.svg").toString("base64");
+  assert.ok(html.includes(`href="data:image/svg+xml;base64,${icon}"`));
   assert.match(html, /<style>[^<]+/);
   assert.doesNotMatch(html, /(?:href|src)="main\.(?:js|css)"/);
   const snapshot = JSON.parse(

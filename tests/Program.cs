@@ -105,11 +105,37 @@ try
     await Send("/api/scans/2/retry", new { });
     await Send("/api/scans/2", method: "DELETE");
     await Send("/api/photos/2", status: 404);
+    var replacement = await Send("/api/scans/1/book", jpeg);
+    Check(replacement.GetProperty("id").GetInt64() > 2, "Prevent reuse of a cancelled scan ID");
+    await Send("/api/scans/2", status: 404, method: "DELETE");
+    await Send("/api/scans/2/accept", new { items = rows }, 404);
+    var pending = (await Send("/api/catalog")).GetProperty("scans");
+    Check(pending.GetArrayLength() == 1, "Stale actions left the new upload intact");
     Environment.SetEnvironmentVariable("BOOKCASE_MCP_TOKEN", null);
     Environment.SetEnvironmentVariable("BOOKCASE_SCAN_TOKEN", null);
     await Send("/mcp", query, 404, mcpToken);
     await Send("/worker/claim", new { }, 404, scanToken);
     await app.StopAsync();
+
+    // Reopen a queue created by the original schema, including the pending upload.
+    using (var old = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "books.db")}"))
+    {
+        old.Open();
+        using var cmd = old.CreateCommand();
+        cmd.CommandText = """
+            ALTER TABLE scans RENAME TO saved_scans;
+            CREATE TABLE scans AS SELECT * FROM saved_scans;
+            DROP TABLE saved_scans;
+            """;
+        cmd.ExecuteNonQuery();
+    }
+    using var upgraded = Bookcase.Build([], b => b.WebHost.UseTestServer());
+    await upgraded.StartAsync();
+    using var upgradedClient = upgraded.GetTestClient();
+    var after = await upgradedClient.GetFromJsonAsync<JsonElement>("/api/catalog");
+    Check(after.GetProperty("scans").GetRawText() == pending.GetRawText(), "Preserve pending scans during upgrade");
+    Check(after.GetProperty("books").GetArrayLength() == 4, "Preserve catalog during upgrade");
+    await upgraded.StopAsync();
     Console.WriteLine($"{checks} checks passed");
 }
 finally { Directory.Delete(root, true); }

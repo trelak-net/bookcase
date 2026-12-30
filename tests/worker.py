@@ -11,6 +11,22 @@ import agent
 
 
 class WorkerTest(unittest.TestCase):
+    def test_restricted_command(self):
+        def capture(command, **options):
+            args = command[: command.index("--")]
+            self.assertNotIn("--no-subagents", args)
+            self.assertNotIn("--web-search", args)
+            self.assertEqual(args[args.index("--sandbox") + 1], "read-only")
+            self.assertIn('web_search="disabled"', args)
+            disabled = {
+                args[i + 1] for i, flag in enumerate(args) if flag == "--disable"
+            }
+            self.assertTrue({"multi_agent", "multi_agent_v2", "shell_tool"} <= disabled)
+            (Path(options["cwd"]) / "result.json").write_text('{"items":[]}')
+
+        with patch.object(agent.subprocess, "run", side_effect=capture):
+            self.assertEqual(agent.recognize({"mode": "book", "jpeg": "ZmFrZQ=="}), [])
+
     def test_pull_and_submit(self):
         with tempfile.TemporaryDirectory() as d:
             binary = Path(d) / "codex"

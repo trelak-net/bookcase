@@ -22,7 +22,22 @@ sealed class Database : IDisposable
     public void Initialize()
     {
         using var schema = new StreamReader(typeof(Database).Assembly.GetManifestResourceStream("Bookcase.src.schema.sql")!);
-        Run(schema.ReadToEnd());
+        var sql = schema.ReadToEnd();
+        Run(sql);
+        // A stale review tab must never refer to a later upload after a cancellation.
+        Write(() =>
+        {
+            var definition = (string)One("SELECT sql FROM sqlite_schema WHERE type='table' AND name='scans'")["sql"]!;
+            if (definition.Contains("AUTOINCREMENT", StringComparison.OrdinalIgnoreCase)) return 0;
+            Run("ALTER TABLE scans RENAME TO scans_before_autoincrement");
+            Run(sql);
+            Run("""
+                INSERT INTO scans(id,shelf,photo,mode,state,lease,expires,result,created,attempts)
+                SELECT id,shelf,photo,mode,state,lease,expires,result,created,attempts
+                FROM scans_before_autoincrement
+                """);
+            return Run("DROP TABLE scans_before_autoincrement");
+        });
     }
 
     public T Write<T>(Func<T> action)

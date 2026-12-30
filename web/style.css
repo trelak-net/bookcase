@@ -217,6 +217,11 @@ footer button {
 .view-switch button:hover {
   background: #f1f3eb;
 }
+.add-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .add-book {
   min-height: 44px;
   padding-inline: 19px;
@@ -920,9 +925,39 @@ fieldset:disabled {
   margin: 6px 0;
   gap: 8px;
 }
-.cover-editor .file-button {
+.scan-photo {
+  display: grid;
+  gap: 10px;
+}
+.scan-photo img {
+  display: block;
+  width: 100%;
+  max-height: clamp(120px, 24dvh, 230px);
+  border-radius: 10px;
+  object-fit: contain;
+  background: #efefe8;
+}
+.file-button {
   position: relative;
   display: inline-flex;
+  overflow: hidden;
+  justify-content: center;
+  white-space: nowrap;
+  padding-inline: 12px;
+}
+.file-button:has(input:disabled) {
+  opacity: 0.55;
+}
+.file-button.camera,
+.mobile-file {
+  display: none;
+}
+.file-button.shortcut {
+  width: 44px;
+  padding: 0;
+  color: var(--green);
+}
+.cover-editor .file-button {
   min-height: 36px;
   font-size: 13px;
   cursor: pointer;
@@ -932,6 +967,7 @@ fieldset:disabled {
   position: absolute;
   opacity: 0;
   inset: 0;
+  width: 100%;
   height: 100%;
   cursor: pointer;
 }
@@ -1106,6 +1142,20 @@ form .place-input input:not([type="checkbox"]) {
     width: 48%;
   }
 }
+@media (max-width: 740px), (any-pointer: coarse) {
+  .file-button.camera {
+    display: inline-flex;
+  }
+  .desktop-file {
+    display: none;
+  }
+  .mobile-file {
+    display: inline;
+  }
+  .cover-editor .file-button {
+    min-height: 42px;
+  }
+}
 @media (max-width: 740px) {
   .top .wrap {
     display: grid;
@@ -1126,7 +1176,7 @@ form .place-input input:not([type="checkbox"]) {
     justify-self: start;
   }
   .add-book {
-    min-height: 40px;
+    min-height: 44px;
   }
   main {
     padding-block: 26px 35px;
@@ -1343,6 +1393,21 @@ form .place-input input:not([type="checkbox"]) {
   }
 }
 @media (max-width: 374px) {
+  .add-actions {
+    gap: 5px;
+  }
+  .add-actions .add-book {
+    padding-inline: 9px;
+    gap: 4px;
+  }
+  .add-actions .shortcut {
+    width: 40px;
+  }
+  .scan-photo .file-button {
+    font-size: 13px;
+    padding-inline: 9px;
+    gap: 6px;
+  }
   nav button svg,
   .sorting svg:first-of-type {
     display: none;

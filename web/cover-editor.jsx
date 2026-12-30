@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Cover, Icon } from "./ui";
+import { PhotoInput } from "./photo-input";
 
 export function CoverSource({ source }) {
   if (!source) return null;
@@ -25,10 +26,7 @@ export function CoverEditor({ value, on, proposal, scan, index = 0, busy }) {
       : value.coverIndex
         ? candidate
         : value;
-  async function choose(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    e.target.value = "";
+  async function choose(file) {
     warn("");
     busy(1);
     setDecoding(true);
@@ -59,17 +57,8 @@ export function CoverEditor({ value, on, proposal, scan, index = 0, busy }) {
       <div>
         <strong>Okładka</strong>
         <div className="inline">
-          <label className="file-button secondary">
-            <Icon name="upload" size={16} />
-            Własne zdjęcie
-            <input
-              type="file"
-              accept="image/*"
-              aria-label="Własne zdjęcie okładki"
-              disabled={decoding}
-              onChange={choose}
-            />
-          </label>
+          <PhotoInput camera cover disabled={decoding} onPhoto={choose} />
+          <PhotoInput cover disabled={decoding} onPhoto={choose} />
           {(preview.coverSource || preview.coverUrl) && (
             <button
               type="button"

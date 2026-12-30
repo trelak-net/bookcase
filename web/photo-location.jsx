@@ -69,7 +69,7 @@ export function PhotoLocation({ value = "", onChange, locations = [] }) {
           aria-activedescendant={
             expanded && active >= 0 ? id + "-" + active : undefined
           }
-          placeholder="Wybierz lub wpisz nowe miejsce"
+          placeholder="Wybierz lub wpisz miejsce"
           autoComplete="off"
           maxLength={100}
           value={value}

@@ -11,6 +11,7 @@ import {
   titleKey,
 } from "./ui";
 import { Editor, Details, Scans } from "./forms";
+import { PhotoInput } from "./photo-input";
 import "./style.css";
 
 export function App({ initial = globalThis.bookcaseSnapshot }) {
@@ -266,16 +267,25 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
           {offline ? (
             <span className="snapshot">Podgląd offline</span>
           ) : (
-            <button
-              className="primary add-book"
-              onClick={() => show({ type: "add" })}
-              aria-label="Dodaj"
-            >
-              <Icon name="add" size={20} />
-              <span>
-                Dodaj<span className="wide"> książkę</span>
-              </span>
-            </button>
+            <div className="add-actions">
+              {db.scanner && (
+                <PhotoInput
+                  camera
+                  shortcut
+                  onPhoto={(photo) => show({ type: "scan", photo })}
+                />
+              )}
+              <button
+                className="primary add-book"
+                onClick={() => show({ type: "add" })}
+                aria-label="Dodaj"
+              >
+                <Icon name="add" size={20} />
+                <span>
+                  Dodaj<span className="wide"> książkę</span>
+                </span>
+              </button>
+            </div>
           )}
         </div>
       </header>

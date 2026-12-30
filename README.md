@@ -28,7 +28,7 @@ When several active copies have the same title, author and subtitle, the catalog
 
 ## Covers
 
-Open a copy and select **Edytuj → Własne zdjęcie**. Choose an image or take a photo. The browser creates a JPEG with a maximum dimension of 1100 pixels. Check the preview and select **Zapisz**. The server stores the cover with that copy. The limit is 1.5 MB per cover. Use **Usuń** and save to remove the image.
+Open a copy and select **Edytuj**. Under **Okładka**, use **Zrób zdjęcie** on a phone to take a photo or **Z galerii** to select an image. On a computer, select **Własne zdjęcie**. The browser creates a JPEG with a maximum dimension of 1100 pixels. Check the preview and select **Zapisz**. The server stores the cover with that copy. The limit is 1.5 MB per cover. Use **Usuń** and save to remove the image.
 
 A catalog cover has a source link. Compare it with the printed edition. When you add a copy of the same publication, Bookcase can reuse a catalog cover if the identifiers agree or one is empty. A personal photo stays with its original copy.
 
@@ -109,7 +109,13 @@ The worker uses a separate Codex session with web search to find publication det
 
 ### Add books from a photo
 
-Select **Import → Dodaj zdjęcie**. Specify whether the photo shows one book or several books. Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for possible duplicates. To add another copy, select the row and choose **Kolejny egzemplarz** under **Zapisz jako**. Use **Osobny wpis** for a different edition.
+On a phone, tap the camera icon next to **Dodaj**. Bookcase requests the rear camera. The browser or operating system can also show a source chooser. You can also open **Import → Dodaj zdjęcie** and select **Zrób zdjęcie** or **Z galerii**.
+
+Check the preview. Select one book or several books and set the location. Use **Zrób zdjęcie** to replace the photo. The photo stays in the browser until you select **Wyślij do analizy**.
+
+<img src="docs/screenshots/camera.png" width="290" alt="Photo preview and controls for recognition on a phone">
+
+Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for possible duplicates. To add another copy, select the row and choose **Kolejny egzemplarz** under **Zapisz jako**. Use **Osobny wpis** for a different edition.
 
 The upload limit is 12 MiB. Bookcase holds each JPEG in memory until a worker takes the job or the waiting period expires after one hour. The queue holds up to 100 images and 96 MiB. The worker uses a temporary directory and removes it after recognition, including on error. Bookcase stores the job status, the selected location, the proposed details and any catalog covers for review. Only an accepted review adds copies. When you accept or delete a job, Bookcase removes its temporary covers.
 
@@ -142,7 +148,7 @@ python3 tests/worker.py
 npm test
 ```
 
-To test an export, run `npm test -- ../Bookcase.html`. With Playwright Chromium installed, run `node tests/browser.mjs ../Bookcase.html` to check navigation at mobile and desktop widths.
+To test an export, run `npm test -- ../Bookcase.html`. With Playwright Chromium installed, run `node tests/browser.mjs ../Bookcase.html` to check navigation at mobile and desktop widths. Run `node tests/camera.mjs` to test photo selection, preview and submission with a simulated camera file and a local test catalog.
 
 ## License
 

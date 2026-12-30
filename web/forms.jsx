@@ -13,6 +13,7 @@ import {
 } from "./ui";
 import { CoverEditor, CoverSource, Evidence } from "./cover-editor";
 import { PhotoLocation } from "./photo-location";
+import { PhotoInput } from "./photo-input";
 import { Metadata } from "./metadata";
 const empty = {
   title: "",
@@ -92,6 +93,64 @@ function convert(file) {
       throw new Error("Zbyt duży plik. Wybierz mniejsze zdjęcie.");
     return data;
   });
+}
+function ScanPhoto({ initial, select, busy }) {
+  const [file, pick] = useState(initial);
+  const [preview, show] = useState("");
+  const [error, warn] = useState("");
+  useEffect(() => {
+    if (!file) return;
+    let active = true,
+      url;
+    convert(file)
+      .then((jpeg) => {
+        if (!active) return;
+        url = URL.createObjectURL(jpeg);
+        show(url);
+        select(jpeg);
+      })
+      .catch((e) => {
+        if (active)
+          warn(
+            e.name === "InvalidStateError"
+              ? "Nie udało się odczytać zdjęcia. Spróbuj ponownie."
+              : e.message,
+          );
+      });
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [file, select]);
+  function choose(next) {
+    select(null);
+    show("");
+    warn("");
+    pick(next);
+  }
+  return (
+    <div className="scan-photo">
+      {preview && <img src={preview} alt="Podgląd zdjęcia do rozpoznania" />}
+      {error && <p role="alert">{error}</p>}
+      {file && !preview && !error && (
+        <small role="status">Przygotowuję zdjęcie…</small>
+      )}
+      <div className="inline">
+        <PhotoInput camera onPhoto={choose} disabled={busy} />
+        <PhotoInput onPhoto={choose} disabled={busy} />
+        {preview && (
+          <button
+            type="button"
+            className="quiet"
+            disabled={busy}
+            onClick={() => choose(null)}
+          >
+            Usuń
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 export function Scans({ db, show, reload, close }) {
   const { save, message, busy } = useSaving();
@@ -289,6 +348,7 @@ export function Editor({
   );
   function submit(e) {
     e.preventDefault();
+    if (type === "scan" && !file) return;
     save(async () => {
       let result;
       switch (type) {
@@ -305,7 +365,7 @@ export function Editor({
           });
           break;
         case "scan":
-          await api("/api/scans/" + v.mode, await convert(file), "POST", {
+          await api("/api/scans/" + v.mode, file, "POST", {
             "X-Bookcase-Photo-Location": encodeURIComponent(v.photoLocation),
           });
           break;
@@ -451,15 +511,7 @@ export function Editor({
                   </select>
                 </label>
                 {place}
-                <label>
-                  Wybierz zdjęcie lub użyj aparatu
-                  <input
-                    type="file"
-                    accept="image/*"
-                    required
-                    onChange={(e) => pick(e.target.files[0])}
-                  />
-                </label>
+                <ScanPhoto initial={popup.photo} select={pick} busy={busy} />
               </>
             ) : (
               <p className="notice">
@@ -642,6 +694,7 @@ export function Editor({
               className="primary"
               disabled={
                 busy ||
+                (type === "scan" && !file) ||
                 images > 0 ||
                 stale ||
                 (type === "review" && !rows.some((r) => r.include))

@@ -115,7 +115,7 @@ The upload limit is 12 MiB. Bookcase holds each JPEG in memory until a worker ta
 
 ### Complete an existing entry
 
-Open a copy and select **Uzupełnij dane z katalogów**. Go to **Import → Sprawdź** to review the results. The form fills empty fields and shows source links. Check the description, categories, series and volume numbers. Compare the suggested ISBN or ISSN with your copy before you select it. If the copy has a cover, select **Wybierz z katalogu** to try the suggested image. Use **Przywróć** to switch back before saving.
+Open a copy and select **Uzupełnij dane z katalogów**. Go to **Import → Sprawdź** to review the results. The form fills empty fields and shows source links. Check the description, categories, series and volume numbers. If you already have categories or series, select individual suggestions to add them to the list. Compare the suggested ISBN or ISSN with your copy before you select it. If the copy has a cover, select **Wybierz z katalogu** to try the suggested image. Use **Przywróć** to switch back before saving.
 
 Select **Zapisz** to apply the changes. If someone changed the copy during the lookup, delete the job and start a new one. You can also delete a job to discard the suggestions.
 

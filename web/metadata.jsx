@@ -1,9 +1,18 @@
 import React from "react";
 import { categoriesOf, seriesOf, Icon } from "./ui";
 
-export function Metadata({ books, value, on }) {
+export function Metadata({ books, value, on, proposal }) {
   const memberships = value.series || [];
   const categories = value.categories || [];
+  const extraCategories = proposal?.categories?.filter(
+    (name) => !categories.some((c) => c.toUpperCase() === name.toUpperCase()),
+  );
+  const extraSeries = proposal?.series?.filter(
+    (s) =>
+      !memberships.some(
+        (m) => m.name.trim().toUpperCase() === s.name.toUpperCase(),
+      ),
+  );
   const options = categoriesOf(books).filter(
     (c) =>
       !categories.some(
@@ -38,6 +47,21 @@ export function Metadata({ books, value, on }) {
           onChange={(e) => setCategories(e.target.value)}
         />
       </label>
+      {extraCategories?.length > 0 && (
+        <div className="candidates">
+          <small>Proponowane kategorie</small>
+          {extraCategories.map((name) => (
+            <button
+              type="button"
+              key={name}
+              onClick={() => setCategories([...categories, name].join(", "))}
+            >
+              <Icon name="add" size={14} />
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
       {options.length > 0 && (
         <select
           aria-label="Dodaj kategorię z katalogu"
@@ -104,6 +128,25 @@ export function Metadata({ books, value, on }) {
             </button>
           </div>
         ))}
+        {extraSeries?.length > 0 && (
+          <div className="candidates">
+            <small>Proponowane serie</small>
+            {extraSeries.map((s) => (
+              <button
+                type="button"
+                key={s.name}
+                onClick={() => on({ ...value, series: [...memberships, s] })}
+              >
+                <Icon name="add" size={14} />
+                {s.name}
+                {s.volume ? " · " + s.volume : ""}
+                {s.total
+                  ? (s.volume ? "/" : " · liczba tomów: ") + s.total
+                  : ""}
+              </button>
+            ))}
+          </div>
+        )}
         {memberships.length > 0 && (
           <small>
             Numer tomu jest opcjonalny. Liczba tomów dotyczy całej serii.

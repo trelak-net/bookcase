@@ -216,6 +216,16 @@ function suggested(book, proposal) {
   ]) {
     if (!book[k]?.length && proposal[k]?.length) merged[k] = proposal[k];
   }
+  if (book.series?.length && proposal.series?.length) {
+    merged.series = book.series.map((current) => {
+      const match = proposal.series.find((s) => s.name === current.name);
+      if (!match) return current;
+      const volume = current.volume ?? match.volume;
+      const total = current.total ?? match.total;
+      if (volume && total && volume > total) return current;
+      return { ...current, volume, total };
+    });
+  }
   if (!book.summary && proposal.summary) {
     merged.summary = proposal.summary;
     merged.summaryUrl = proposal.summaryUrl;
@@ -381,7 +391,7 @@ export function Editor({
             </div>
             {field("publisher", "Wydawnictwo")}
             {field("subtitle", "Podtytuł lub numer czasopisma", false, 500)}
-            <Metadata books={db.books} value={v} on={on} />
+            <Metadata books={db.books} value={v} on={on} proposal={proposal} />
             {field("notes", "Uwagi", false, 2000)}
           </>
         )}

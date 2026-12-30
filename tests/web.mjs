@@ -97,7 +97,12 @@ const offer = render(Editor, {
           summary: "Change",
           coverSource: "https://example.org/image",
           evidence: "https://example.org/book",
-          series: [{ name: "New" }],
+          series: [
+            { name: "New" },
+            { name: "Atlas", volume: 5, total: 7 },
+            { name: "Miasta", volume: 1, total: 2 },
+          ],
+          categories: ["Historia sztuki", "Extra"],
         },
       ]),
     },
@@ -110,6 +115,11 @@ assert.ok(
     offer.includes("/api/books/1/cover?v=1"),
 );
 assert.match(offer, /value="Publisher"/);
+assert.match(offer, /Proponowane serie/);
+assert.match(offer, /Proponowane kategorie/);
+assert.match(offer, />New</);
+assert.match(offer, />Extra</);
+for (const n of [3, 4, 5, 7]) assert.ok(offer.includes('value="' + n + '"'));
 assert.doesNotMatch(offer, /value="Other"|>Change<|value="New"/);
 if (process.argv[2]) {
   const html = fs.readFileSync(process.argv[2], "utf-8");

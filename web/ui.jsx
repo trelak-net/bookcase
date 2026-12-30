@@ -1,5 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
 const icons = {
+  down: "M6 9l6 6 6-6",
+  pin: "M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  list: "M3 5h1 M8 5h13M3 12h1 M8 12h13M3 19h1 M8 19h13",
+  filter:
+    "M3 7h3m5 0h10M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0",
+  layers: "M2 7l10-5 10 5-10 5-10-5 M2 12l10 5 10-5M2 17l10 5 10-5",
+  tags: "M3 3h9l9 9a2 2 0 0 1 0 3l-6 6a2 2 0 0 1-3 0l-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0",
+  globe:
+    "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2c-6 6-6 14 0 20 6-6 6-14 0-20",
+  book: "M3 5a2 2 0 0 1 2-2h14v18H5a2 2 0 0 1-2-2zM3 19a2 2 0 0 1 2-2h14M8 3v14",
+  upload: "M12 16V3m-5 5 5-5 5 5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4",
+
   books: "M3 4h4v16H3z M9 4h4v16H9z M15 5l3-1 4 15-3 1z M4 8h2 M10 15h2",
   search: "M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0",
   add: "M12 5v14 M5 12h14",
@@ -146,11 +159,12 @@ export function Badge({ book: b }) {
         "badge " + (b.direction || "") + (b.archived ? " archived" : "")
       }
     >
-      {status(b)}
+      <Icon name={b.direction || b.archived ? "swap" : "pin"} size={14} />
+      <span>{status(b)}</span>
     </span>
   );
 }
-export function Dialog({ title, close, children }) {
+export function Dialog({ title, close, children, detail = false }) {
   const ref = useRef();
   useEffect(() => {
     const el = ref.current;
@@ -160,6 +174,7 @@ export function Dialog({ title, close, children }) {
   return (
     <dialog
       ref={ref}
+      className={detail ? "detail-dialog" : ""}
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
@@ -171,7 +186,7 @@ export function Dialog({ title, close, children }) {
     >
       <div className="modal">
         <header>
-          <h2>{title}</h2>
+          {!detail && <h2>{title}</h2>}
           <button aria-label="Zamknij" onClick={close}>
             <Icon name="close" />
           </button>
@@ -212,26 +227,43 @@ export function Labels({ book, browse }) {
     </div>
   );
 }
-export function List({ books, choose, browse }) {
+export function Cover({ book, eager = false }) {
+  const url =
+    book.coverUrl ||
+    (book.coverSource && "/api/books/" + book.id + "/cover?v=" + book.revision);
+  const [failed, setFailed] = useState(null);
+  return (
+    <span aria-hidden="true" className="jacket">
+      {url && failed !== url ? (
+        <img
+          src={url}
+          alt=""
+          loading={eager ? "eager" : "lazy"}
+          onError={() => setFailed(url)}
+        />
+      ) : (
+        <span className="unbound">
+          <Icon name="book" size={28} />
+          <span>Brak okładki</span>
+        </span>
+      )}
+    </span>
+  );
+}
+export function List({
+  books,
+  choose,
+  browse,
+  layout = "grid",
+  filtered,
+  clear,
+  loanPage,
+}) {
   return books.length ? (
-    <div className="list">
-      {books.map((b) => (
+    <div className={"list " + layout}>
+      {books.map((b, i) => (
         <article key={b.id} className="book">
-          <span
-            className="spine"
-            style={{
-              background: [
-                "#945b43",
-                "#386465",
-                "#34475b",
-                "#725063",
-                "#7e6950",
-                "#536446",
-              ][b.id % 6],
-            }}
-          >
-            <Icon name="books" size={20} />
-          </span>
+          <Cover book={b} eager={i < 8} />
           <div className="booktitle">
             <button className="open-book" onClick={() => choose(b)}>
               {b.title}
@@ -246,6 +278,27 @@ export function List({ books, choose, browse }) {
       ))}
     </div>
   ) : (
-    <div className="empty">Brak pasujących pozycji.</div>
+    <div className="empty">
+      <Icon name={loanPage ? "swap" : "search"} size={30} />
+      <h3>
+        {filtered
+          ? "Brak pasujących pozycji"
+          : loanPage
+            ? "Brak wypożyczeń"
+            : "Katalog jest pusty"}
+      </h3>
+      {filtered ? (
+        <button className="secondary" onClick={clear}>
+          Pokaż wszystkie
+        </button>
+      ) : (
+        !loanPage &&
+        !offline && (
+          <p>
+            Wybierz „Dodaj”, aby wpisać książkę lub rozpoznać ją ze zdjęcia.
+          </p>
+        )
+      )}
+    </div>
   );
 }

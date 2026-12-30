@@ -24,6 +24,16 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
     [photoLocation, setPhotoLocation] = useState(""),
     [multiple, setMultiple] = useState(false),
     [series, setSeries] = useState(""),
+    [expanded, expand] = useState(false),
+    [layout, setLayout] = useState(() => {
+      try {
+        return localStorage.getItem("bookcase.layout") === "rows"
+          ? "rows"
+          : "grid";
+      } catch {
+        return "grid";
+      }
+    }),
     [sort, order] = useState("title"),
     [loans, tab] = useState("active"),
     [error, fail] = useState("");
@@ -40,6 +50,14 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
     fail("");
     return data;
   }
+  function switchView(layout) {
+    setLayout(layout);
+    try {
+      localStorage.setItem("bookcase.layout", layout);
+    } catch {
+      /* The session works without persistent storage. */
+    }
+  }
   function changeSeries(name) {
     setSeries(name);
     order(name ? "volume" : "title");
@@ -55,6 +73,7 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
   }
   function navigate(next) {
     view(next);
+    expand(false);
     clear();
     window.scrollTo(0, 0);
   }
@@ -145,7 +164,7 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
   const nav = [
     ["all", "books", "Katalog", active.length],
     ["loans", "swap", "Wypożyczenia", borrowed.length],
-    ...(!offline ? [["scans", "photo", "Zdjęcia", scans.length]] : []),
+    ...(!offline ? [["scans", "photo", "Import", scans.length]] : []),
   ];
   const common = {
     db,
@@ -164,104 +183,147 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
     [...new Set(books.map((b) => b[key]))]
       .filter(Boolean)
       .sort((a, b) => a.localeCompare(b, "pl"));
+  const controls = [
+    [
+      "Kategorie",
+      "Kategoria",
+      "tags",
+      category,
+      setCategory,
+      categoriesOf(books),
+    ],
+    [
+      "Serie",
+      "Seria",
+      "layers",
+      series,
+      changeSeries,
+      names.map((s) => s.name),
+    ],
+    [
+      "Filtr miejsca",
+      "Miejsce",
+      "pin",
+      photoLocation,
+      setPhotoLocation,
+      options("photoLocation"),
+    ],
+    ["Język", "Język", "globe", lang, language, options("language")],
+    ["Rodzaj", "Rodzaj", "book", kind, setKind, options("kind")],
+  ];
+  const selections = controls.filter((row) => row[3]);
+  const sortNames = {
+    title: "Tytuł A–Z",
+    author: "Autor A–Z",
+    volume: "Według tomu",
+  };
+  const n = results.length;
+  const count =
+    n +
+    " " +
+    (n === 1
+      ? "pozycja"
+      : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14)
+        ? "pozycje"
+        : "pozycji");
   return (
     <>
       <header className="top">
         <div className="wrap">
           <button className="logo" onClick={() => navigate("all")}>
-            <span>
-              <Icon name="books" size={26} />
-            </span>
+            <svg width="40" height="40" viewBox="0 0 42 42" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M1 10Q11 10 19.5 17V37Q11 31 1 31ZM41 10Q31 10 22.5 17V37Q31 31 41 31Z"
+              />
+              <path
+                fill="#ba773c"
+                d="M6 4Q16 6 21 14Q26 6 36 4L36 8Q28 9 21 15Q14 9 6 8Z"
+              />
+              <path
+                fill="none"
+                stroke="#fff9ee"
+                strokeWidth="1.45"
+                d="M5 16Q12 17 16 20M5 21Q12 22 16 25M37 16Q30 17 26 20M37 21Q30 22 26 25"
+              />
+            </svg>
             Bookcase
           </button>
-          <label className="search">
-            <Icon name="search" size={21} />
-            <input
-              ref={input}
-              value={search}
-              aria-label="Szukaj w katalogu"
-              placeholder="Tytuł, autor, kategoria, seria, ISBN…"
-              onChange={(e) => {
-                if (jobs) view("all");
-                type(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") type("");
-              }}
-            />
-            {search ? (
+          <nav aria-label="Biblioteka">
+            {nav.map(([key, icon, text, n]) => (
               <button
-                aria-label="Wyczyść wyszukiwanie"
-                onClick={() => type("")}
+                key={key}
+                className={page === key ? "active" : ""}
+                aria-current={page === key ? "page" : undefined}
+                onClick={() => navigate(key)}
               >
-                <Icon name="close" />
+                <Icon name={icon} size={19} />
+                {text}
+                {key !== "all" && n > 0 && <span>{n}</span>}
               </button>
-            ) : (
-              <kbd>/</kbd>
-            )}
-          </label>
+            ))}
+          </nav>
           {offline ? (
             <span className="snapshot">Podgląd offline</span>
           ) : (
-            <button className="primary" onClick={() => show({ type: "add" })}>
-              <Icon name="add" size={21} />
-              Dodaj
+            <button
+              className="primary add-book"
+              onClick={() => show({ type: "add" })}
+              aria-label="Dodaj"
+            >
+              <Icon name="add" size={20} />
+              <span>
+                Dodaj<span className="wide"> książkę</span>
+              </span>
             </button>
           )}
         </div>
-        <nav className="wrap">
-          {nav.map(([key, icon, text, n]) => (
-            <button
-              key={key}
-              className={page === key ? "active" : ""}
-              onClick={() => navigate(key)}
-            >
-              <Icon name={icon} />
-              {text}
-              <span>{n}</span>
-            </button>
-          ))}
-        </nav>
       </header>
       <main className="wrap">
         {error && <p role="alert">{error}</p>}
         <div className="title">
-          <div>
+          <div className="heading">
             <h1>
-              {jobs
-                ? "Zdjęcia do sprawdzenia"
-                : loanPage
-                  ? "Wypożyczenia"
-                  : "Katalog"}
+              {jobs ? "Do sprawdzenia" : loanPage ? "Wypożyczenia" : "Katalog"}
             </h1>
-            <p aria-live="polite">
-              {jobs
-                ? "Sprawdź odczytane tytuły przed dodaniem do katalogu."
-                : "Liczba pozycji: " + results.length}
-              {cycle && owned > 0 && (
-                <span>
-                  {" "}
-                  · Tomy w bibliotece: {owned}
-                  {cycle.total ? " z " + cycle.total : ""}
-                </span>
-              )}
-            </p>
+            {!jobs && (
+              <span className="count" aria-live="polite">
+                {count}
+              </span>
+            )}
           </div>
           {jobs ? (
-            <button
-              className="secondary"
-              onClick={() => show({ type: "scan" })}
-            >
+            <button className="primary" onClick={() => show({ type: "scan" })}>
               <Icon name="photo" />
               Dodaj zdjęcie
             </button>
           ) : (
-            filtered && (
-              <button className="secondary" onClick={clear}>
-                <Icon name="close" size={16} />
-                Wyczyść filtry
-              </button>
-            )
+            <div className="search" role="search">
+              <Icon name="search" size={21} />
+              <input
+                ref={input}
+                value={search}
+                aria-label="Szukaj w katalogu"
+                placeholder="Szukaj tytułu, autora, ISBN lub serii…"
+                onChange={(e) => type(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") type("");
+                }}
+              />
+              {search ? (
+                <button
+                  aria-label="Wyczyść wyszukiwanie"
+                  onClick={() => {
+                    type("");
+                    input.current?.focus();
+                  }}
+                >
+                  <Icon name="close" />
+                </button>
+              ) : (
+                <kbd>/</kbd>
+              )}
+            </div>
           )}
         </div>
         {jobs ? (
@@ -279,6 +341,7 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
                   <button
                     key={value}
                     className={value === loans ? "active" : ""}
+                    aria-pressed={value === loans}
                     onClick={() => tab(value)}
                   >
                     {label}
@@ -286,83 +349,138 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
                 ))}
               </div>
             )}
-            <div className="filters">
-              {[
-                [
-                  "Kategorie",
-                  "Wszystkie kategorie",
-                  category,
-                  setCategory,
-                  categoriesOf(books),
-                ],
-                [
-                  "Serie",
-                  "Wszystkie serie",
-                  series,
-                  changeSeries,
-                  names.map((s) => s.name),
-                ],
-                [
-                  "Filtr miejsca",
-                  "Wszystkie miejsca",
-                  photoLocation,
-                  setPhotoLocation,
-                  options("photoLocation"),
-                ],
-                [
-                  "Język",
-                  "Wszystkie języki",
-                  lang,
-                  language,
-                  options("language"),
-                ],
-                ["Rodzaj", "Wszystkie rodzaje", kind, setKind, options("kind")],
-              ].map(([label, first, value, on, values]) => (
-                <select
-                  aria-label={label}
-                  key={label}
-                  className={value ? "applied" : ""}
-                  value={value}
-                  onChange={(e) => on(e.target.value)}
-                >
-                  <option value="">{first}</option>
-                  {values.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                  {label === "Kategorie" && (
-                    <option value=",">Bez kategorii</option>
-                  )}
-                  {value && value !== "," && !values.includes(value) && (
-                    <option value={value}>{value}</option>
-                  )}
-                </select>
-              ))}
-              <label>
-                <Icon name="sort" />
+            <div className="toolbar">
+              <button
+                className="toggle-filters secondary"
+                aria-expanded={expanded}
+                aria-controls="filters"
+                onClick={() => expand(!expanded)}
+              >
+                <Icon name="filter" size={17} /> Filtry
+                {selections.length > 0 && " (" + selections.length + ")"}
+              </button>
+              <div
+                id="filters"
+                className={"filters" + (expanded ? " expanded" : "")}
+              >
+                {controls.map(([label, short, icon, value, on, values]) => (
+                  <div
+                    className={"choice" + (value ? " applied" : "")}
+                    key={label}
+                  >
+                    <Icon name={icon} size={16} />
+                    <span>
+                      {value === "," ? "Bez kategorii" : value || short}
+                    </span>
+                    <Icon name="down" size={15} />
+                    <select
+                      aria-label={label}
+                      value={value}
+                      onChange={(e) => on(e.target.value)}
+                    >
+                      <option value="">
+                        {label === "Filtr miejsca"
+                          ? "Wszystkie miejsca"
+                          : "Wszystkie · " + short}
+                      </option>
+                      {values.map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                      {label === "Kategorie" && (
+                        <option value=",">Bez kategorii</option>
+                      )}
+                      {value && value !== "," && !values.includes(value) && (
+                        <option>{value}</option>
+                      )}
+                    </select>
+                  </div>
+                ))}
+              </div>
+              <div className="choice sorting">
+                <Icon name="sort" size={18} />
+                <span>{sortNames[sort]}</span>
+                <Icon name="down" size={15} />
                 <select
                   aria-label="Sortowanie"
                   value={sort}
                   onChange={(e) => order(e.target.value)}
                 >
-                  {series && <option value="volume">Według tomu</option>}
-                  <option value="title">Tytuł A–Z</option>
-                  <option value="author">Autor A–Z</option>
+                  {Object.entries(sortNames).map(
+                    ([v, name]) =>
+                      (series || v !== "volume") && (
+                        <option value={v} key={v}>
+                          {name}
+                        </option>
+                      ),
+                  )}
                 </select>
-              </label>
+              </div>
+              <div
+                className="view-switch"
+                role="group"
+                aria-label="Widok katalogu"
+              >
+                {[
+                  ["grid", "Galeria okładek"],
+                  ["rows", "Lista"],
+                ].map(([v, label]) => (
+                  <button
+                    key={v}
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={layout === v}
+                    onClick={() => switchView(v)}
+                  >
+                    <Icon name={v === "grid" ? "grid" : "list"} size={18} />
+                  </button>
+                ))}
+              </div>
             </div>
-            {!loanPage && (repeated > 0 || multiple) && (
-              <label className="multiple">
-                <input
-                  type="checkbox"
-                  checked={multiple}
-                  onChange={(e) => setMultiple(e.target.checked)}
-                />{" "}
-                Tylko tytuły z kilkoma egzemplarzami ({repeated})
-              </label>
+            {(filtered || (!loanPage && repeated > 0)) && (
+              <div className="selection">
+                {selections.map(([label, short, icon, value, on]) => (
+                  <button
+                    key={label}
+                    className="mobile-selection"
+                    onClick={() => on("")}
+                  >
+                    {value === "," ? "Bez kategorii" : value}
+                    <Icon name="close" size={14} />
+                  </button>
+                ))}
+                {cycle && owned > 0 && (
+                  <span>
+                    Tomy w bibliotece: {owned}
+                    {cycle.total ? " z " + cycle.total : ""}
+                  </span>
+                )}
+                {!loanPage && (repeated > 0 || multiple) && (
+                  <label className="multiple">
+                    <input
+                      type="checkbox"
+                      checked={multiple}
+                      onChange={(e) => setMultiple(e.target.checked)}
+                    />
+                    Tylko tytuły z kilkoma egzemplarzami ({repeated})
+                  </label>
+                )}
+                {filtered && (
+                  <button className="reset" onClick={clear}>
+                    <Icon name="close" size={15} />
+                    Wyczyść filtry
+                  </button>
+                )}
+              </div>
             )}
-            <List books={results} choose={open} browse={browse} />
+            <List
+              books={results}
+              layout={layout}
+              choose={open}
+              browse={browse}
+              filtered={filtered}
+              clear={clear}
+              loanPage={loanPage}
+            />
           </>
         )}
         <small className="source">

@@ -2,15 +2,117 @@ import base64
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 import agent
+import enrich
 
 
 class WorkerTest(unittest.TestCase):
+    def test_existing_book(self):
+        item = {
+            "title": "Test",
+            "notes": "private",
+            "photoLocation": "private",
+            "author": "Known",
+        }
+        result = {
+            "index": 0,
+            "author": "Other",
+            "categories": ["Historia"],
+            "series": [],
+            "identifiers": ["9780306406157"],
+            "publisher": "Press",
+            "subtitle": "",
+            "language": "PL",
+            "summary": "Summary",
+            "summaryUrl": "https://example.org/test",
+            "sources": ["https://example.org/test"],
+        }
+        with (
+            patch.object(agent, "request") as req,
+            patch.object(agent, "recognize") as see,
+            patch.object(enrich, "research", return_value=[result]) as research,
+            patch.object(
+                enrich, "cover", return_value={"coverSource": "https://example.org/art"}
+            ),
+        ):
+            req.side_effect = [{"lease": "example", "id": 9, "lookup": item}, None]
+            agent.process("https://example.test", "fake")
+            see.assert_not_called()
+            self.assertEqual(
+                research.call_args.args[0],
+                [{"index": 0, "title": "Test", "author": "Known"}],
+            )
+            answer = req.call_args.args[3]["items"][0]
+            self.assertEqual(answer["author"], "Known")
+            self.assertEqual(answer["summary"], "Summary")
+            self.assertEqual(answer["identifiers"], result["identifiers"])
+            self.assertNotIn("identifier", answer)
+            self.assertIn("coverSource", answer)
+
+    def test_failed_search(self):
+        rows = [{"title": "Test"}]
+        with patch.object(enrich, "research", side_effect=TimeoutError()):
+            self.assertEqual(
+                enrich.enrich(rows, time.monotonic() + 80), [{"title": "Test"}]
+            )
+        with patch.object(
+            enrich,
+            "research",
+            return_value=[{"index": 0, "sources": ["http://example.org"]}],
+        ):
+            self.assertEqual(
+                enrich.enrich(rows, time.monotonic() + 80), [{"title": "Test"}]
+            )
+        with patch.object(enrich, "research") as research:
+            enrich.enrich(rows, time.monotonic())
+            research.assert_not_called()
+
+    def test_catalog_search(self):
+        def run(command, **options):
+            self.assertIn('web_search="live"', command)
+            self.assertNotIn("--image", command)
+            self.assertIn("--ignore-user-config", command)
+            self.assertNotIn("BOOKCASE_SCAN_TOKEN", options["env"])
+            self.assertNotIn(b"private", options["input"])
+            self.assertFalse((Path(options["cwd"]) / "photo.jpg").exists())
+            (Path(options["cwd"]) / "result.json").write_text('{"items":[]}')
+
+        with patch.object(enrich.subprocess, "run", side_effect=run):
+            self.assertEqual(enrich.research([{"index": 0, "title": "Test"}], 10), [])
+
+    def test_cover(self):
+        for url in [
+            "file:///tmp/test",
+            "http://example.org",
+            "https://user@example.org",
+            "https://example.org:8080",
+        ]:
+            self.assertFalse(enrich.public_url(url))
+        with (
+            patch.object(
+                enrich.socket,
+                "getaddrinfo",
+                return_value=[(2, 1, 6, "", ("127.0.0.1", 443))],
+            ),
+            patch.object(enrich.socket, "socket") as connect,
+        ):
+            with self.assertRaises(OSError):
+                enrich.download("https://example.org/")
+            connect.assert_not_called()
+        with patch.object(enrich, "download", side_effect=[None, b"image"]) as get:
+            answer = enrich.cover(
+                {"identifier": "9780306406157"},
+                {"coverPage": "https://example.org/book"},
+            )
+            self.assertIn("openlibrary.org", get.call_args.args[0])
+            self.assertEqual(base64.b64decode(answer["coverData"]), b"image")
+
     def test_restricted_command(self):
         def capture(command, **options):
             args = command[: command.index("--")]
@@ -66,6 +168,9 @@ echo '{"items":[{"title":"Test","author":"A","kind":"Album","identifier":"","lan
                     BOOKCASE_SCAN_TOKEN="fake",
                 ),
                 patch.object(agent, "request") as req,
+                patch.object(
+                    agent, "enrich", side_effect=lambda items, deadline: items
+                ),
             ):
                 req.side_effect = [
                     {

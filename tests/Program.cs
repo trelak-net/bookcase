@@ -127,6 +127,50 @@ try
     Check(changed[4].GetProperty("publication").GetInt64() == 1 && changed[4].GetProperty("photoLocation").GetString() == "Reading room" && changed[1].GetProperty("photoLocation").GetString() == "Other", "Review another copy with a corrected location");
     await Send("/api/books/5", new { title = "Żółw", kind = "Album", revision = 1, photoLocation = "" }, method: "PUT");
     Check((await Send("/api/catalog")).GetProperty("books")[4].GetProperty("photoLocation").GetString() == "", "Clear location");
+    var lookupJob = await Send("/api/books/3/enrich", new { });
+    var lookupId = lookupJob.GetProperty("id").GetInt64();
+    await Send("/api/books/3/enrich", new { }, 409);
+    var queryJob = await Send("/worker/claim", new { }, token: scanToken);
+    Check(!queryJob.TryGetProperty("jpeg", out _) && queryJob.GetProperty("lookup").EnumerateObject().Select(p => p.Name).Order()
+        .SequenceEqual(new[] { "author", "identifier", "kind", "language", "publisher", "subtitle", "title" }), "Only public bibliographic fields in a lookup");
+    var proposed = new
+    {
+        title = "A",
+        kind = "Album",
+        identifiers = new[] { "9780306406157", "9780306406158" },
+        sources = new[] { "https://example.org/book", "javascript:invalid" },
+        coverData = jpeg,
+        coverSource = "https://example.org/art",
+        categories = new[] { "Art" },
+        summary = "Short.",
+        summaryUrl = "https://example.org/book"
+    };
+    await Send($"/worker/{lookupId}", new { lease = queryJob.GetProperty("lease"), items = new[] { proposed } }, token: scanToken);
+    var artReview = (await Send("/api/catalog")).GetProperty("scans")[0];
+    var data = JsonSerializer.Deserialize<JsonElement>(artReview.GetProperty("result").GetString()!)[0];
+    Check(artReview.GetProperty("target").GetInt64() == 3 && !data.TryGetProperty("coverData", out _) && data.GetProperty("candidates").GetString() == "9780306406157" && data.GetProperty("evidence").GetString() == "https://example.org/book", "Proposal filters links and numbers, stores the image separately");
+    string preview = $"/api/scans/{lookupId}/cover/0";
+    Check((await client.GetByteArrayAsync(preview)).SequenceEqual(jpeg), "Preview");
+    await Send("/api/books/3/cover", status: 404);
+    await Send($"/api/scans/{lookupId}/accept", new { items = new[] { new { revision = 42 } } }, 409);
+    await Send($"/api/scans/{lookupId}/accept", new { items = new[] { new { revision = 1, title = "A", kind = "Album", coverIndex = 2 } } }, 400);
+    await Send($"/api/scans/{lookupId}/accept", new { items = new[] { new { revision = 1, title = "A", kind = "Album", coverIndex = 1, candidates = "9780306406157", evidence = "https://example.org/book", proposed.categories, proposed.summary, proposed.summaryUrl } } });
+    await Send(preview, status: 404);
+    Check((await client.GetByteArrayAsync("/api/books/3/cover")).SequenceEqual(jpeg), "Promote the selected cover");
+    var accepted = (await Send("/api/catalog")).GetProperty("books")[2];
+    Check(accepted.GetProperty("identifier").GetString() == "" && accepted.GetProperty("candidates").GetString() == "9780306406157" && accepted.GetProperty("photoLocation").GetString() == "Łódź + Łąka / 2" && accepted.GetProperty("coverSource").GetString() == proposed.coverSource, "Location and candidate preserved");
+    await Send("/api/books/3", new { revision = 2, title = "A", kind = "Album", coverData = "invalid" }, 400, method: "PUT");
+    await Send("/api/books/3", new { revision = 2, title = "A", kind = "Album", coverData = jpeg }, method: "PUT");
+    Check((await Send("/api/catalog")).GetProperty("books")[2].GetProperty("coverSource").GetString() == "own", "Custom image");
+    var retry = await Send("/api/books/3/enrich", new { });
+    var cancelled = retry.GetProperty("id").GetInt64();
+    var nextJob = await Send("/worker/claim", new { }, token: scanToken);
+    await Send($"/worker/{cancelled}", new { lease = nextJob.GetProperty("lease"), items = new[] { proposed } }, token: scanToken);
+    await Send($"/api/scans/{cancelled}", method: "DELETE");
+    await Send($"/api/scans/{cancelled}/cover/0", status: 404);
+    Check((await Send("/api/catalog")).GetProperty("books")[2].GetProperty("coverSource").GetString() == "own", "Discarding the proposal preserves the custom image");
+    await Send("/api/books/3", new { revision = 3, title = "A", kind = "Album", coverData = (string?)null }, method: "PUT");
+    await Send("/api/books/3/cover", status: 404);
     var replacement = await Send("/api/scans/book", jpeg);
     Check(replacement.GetProperty("id").GetInt64() > 2, "Prevent reuse of a cancelled scan ID");
     await Send("/api/scans/2", status: 404, method: "DELETE");

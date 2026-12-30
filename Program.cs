@@ -49,7 +49,7 @@ public static class Bookcase
             var headers = ctx.Response.Headers;
             headers["X-Content-Type-Options"] = "nosniff";
             headers["Referrer-Policy"] = "no-referrer";
-            headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+            headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
             headers.CacheControl = "private, no-store";
             try
             {
@@ -81,6 +81,7 @@ public static class Bookcase
         app.UseStaticFiles();
         app.MapGet("/health", () => new { ok = true });
         Catalog.Map(app);
+        Covers.Map(app);
         Loans.Map(app);
         Scans.Map(app);
         Mcp.Map(app);

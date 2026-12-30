@@ -30,6 +30,17 @@ try {
         );
       await page.getByText("Wyczyść filtry").click();
     }
+    await page.getByLabel("Lista", { exact: true }).click();
+    assert.ok(await page.locator(".rows .book").count());
+    if (width < 600) {
+      await page.locator(".toggle-filters").click();
+      assert.ok(
+        await page.getByLabel("Kategorie", { exact: true }).isVisible(),
+      );
+    }
+    await page.getByLabel("Galeria okładek").click();
+    const cover = page.locator(".grid .jacket img").first();
+    if (await cover.count()) await cover.evaluate((img) => img.decode());
     const book = page.locator(".open-book").first();
     await book.click();
     const title = await page.locator("dialog h2").innerText();

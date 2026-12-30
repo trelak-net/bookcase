@@ -2,9 +2,21 @@
 
 Bookcase is a self-hosted web app for a home library. Its Polish interface lets you search books and magazines by title, author, category, series, ISBN, ISSN or borrower. Search works with or without Polish diacritics.
 
+![Bookcase cover gallery with search and catalog filters](docs/screenshots/catalog.png)
+
+<p align="center">
+  <img src="docs/screenshots/mobile.png" width="31%" alt="Mobile cover gallery">
+  <img src="docs/screenshots/details.png" width="31%" alt="Publication details, description and copy actions">
+  <img src="docs/screenshots/list.png" width="31%" alt="Series list with three of four numbered volumes">
+</p>
+
+The screenshots use fictional records and illustrations created for this demo.
+
 ## Browse the catalog
 
-Open **Katalog**. Use **Kategorie** to select an exact category. Combine it with a series, photo location, language, publication type or search text. Select a category or series next to a title to see related books.
+Open **Katalog**. Use the buttons next to the sort order to switch between the cover gallery and the list. The browser remembers the view. Press `/` to go to the search field.
+
+On a phone, open **Filtry**. Use **Kategoria** to select an exact category. Combine it with a series, photo location, language, publication type or search text. Select a category or series next to a title to see related books.
 
 A publication can belong to several series. Each series has its own volume number for the publication and an optional total for the series. For example, **3/4** means volume three of four. Select a series to sort by volume and see how many different numbered volumes are in the library. Extra copies of a volume count once.
 
@@ -13,6 +25,12 @@ Select a title to read its description and follow the source link. Use **Edytuj*
 Select **Miejsce zrobienia zdjęcia** to open the list of locations. Select a name or type a new one. Bookcase saves the name when you submit the photo or save the copy. You can correct the location for the entire photo during review. Use **Edytuj** to change it for one copy later. The catalog badge shows the location. During a loan, it shows the borrower or owner.
 
 When several active copies have the same title, author and subtitle, the catalog offers **Tylko tytuły z kilkoma egzemplarzami**. Open a copy to see the other copies across all locations. Each copy keeps its own loan history.
+
+## Covers
+
+Open a copy and select **Edytuj → Własne zdjęcie**. Choose an image or take a photo. The browser creates a JPEG with a maximum dimension of 1100 pixels. Check the preview and select **Zapisz**. The server stores the cover with that copy. The limit is 1.5 MB per cover. Use **Usuń** and save to remove the image.
+
+A catalog cover has a source link. Compare it with the printed edition. When you add a copy of the same publication, Bookcase can reuse a catalog cover if the identifiers agree or one is empty. A personal photo stays with its original copy.
 
 ## Run on one computer
 
@@ -38,7 +56,7 @@ sqlite3 data/books.db ".backup '../library-backup.db'"
 dotnet run --project Bookcase.csproj -- --snapshot ../Bookcase.html
 ```
 
-The HTML file contains the catalog and notes. It supports offline search and navigation. The export omits the scan queue, loan history, borrower names and dates from the loan records. Run the export again to include later changes.
+The HTML file contains the catalog, covers and notes. It supports offline search and navigation. The export omits the scan queue, loan history, borrower names and dates from the loan records. Run the export again to include later changes.
 
 ### Upgrade a catalog
 
@@ -79,18 +97,29 @@ printf 'BOOKCASE_HOST=books.example.org\nBOOKCASE_PROXY_NETWORK=app-proxy\n' >>.
 3. In `bookcase.conf`, set the same host name, your trusted subnet and the certificate paths. Install the file on the **private** nginx instance. Test its configuration before reload.
 4. Point the private DNS record to the proxy. Check `/health` through HTTPS.
 
-## Photo recognition
+## Photo recognition and catalog lookup
 
-The optional Python worker polls Bookcase for one photo at a time. It passes that photo to Codex CLI, which sends it to the configured model service. Enable this feature only for photos you agree to share with that service. The browser resizes the image and encodes a new JPEG before upload.
+The optional Python worker polls Bookcase for one job at a time. The browser resizes a recognition photo and encodes a new JPEG. The worker passes it to Codex CLI, which sends it to the configured model service. Enable this feature only for photos you agree to share with that service.
 
-1. Use a dedicated account with Python 3.11 or later and an authenticated Codex CLI. Install `worker/agent.py` in `~/.local/share/bookcase/` and `ops/bookcase-scan.service` in `~/.config/systemd/user/`.
+The worker uses a separate Codex session with web search to find publication details. Its input contains the title, author, subtitle or issue, publisher, language, type and ISBN or ISSN, if available. The location, personal notes, cover photo and loan records stay in Bookcase. The worker can download a cover from a public HTTPS page or the [Open Library Covers API](https://openlibrary.org/dev/docs/api/covers).
+
+1. Use a dedicated account with Python 3.11 or later and an authenticated Codex CLI. Install `worker/agent.py` and `worker/enrich.py` in `~/.local/share/bookcase/` and `ops/bookcase-scan.service` in `~/.config/systemd/user/`.
 2. Generate a random secret with `openssl rand -hex 32`. Put it in `BOOKCASE_SCAN_TOKEN` on the server and in the worker's `~/.config/bookcase/worker.env`. In that file, also set `BOOKCASE_URL` to the private HTTPS origin. Use mode 0600 for both environment files. Restart the server with the updated environment.
 3. Run `systemctl --user daemon-reload` and `systemctl --user enable --now bookcase-scan.service` on the worker host.
-4. Select **Zdjęcia → Dodaj zdjęcie**. Specify whether the photo shows one book or several books. Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for possible duplicates. To add another copy, select the row and choose **Kolejny egzemplarz** under **Zapisz jako**. Use **Osobny wpis** for a different edition.
 
-The upload limit is 12 MiB. Bookcase holds each JPEG in memory until a worker takes the job or the waiting period expires after one hour. The queue holds up to 100 images and 96 MiB. The worker uses a temporary directory and removes it after recognition, including on error. The web app stores the job status, the selected location and text for review. The location stays in the catalog database. The worker receives only the image, the recognition mode and the job credentials. Only an accepted review adds copies to the catalog.
+### Add books from a photo
 
-The worker has a 15-minute lease and a 13-minute recognition timeout. Submit the photo again if recognition fails or the server restarts during processing. Completed proposals remain available for review after a restart.
+Select **Import → Dodaj zdjęcie**. Specify whether the photo shows one book or several books. Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for possible duplicates. To add another copy, select the row and choose **Kolejny egzemplarz** under **Zapisz jako**. Use **Osobny wpis** for a different edition.
+
+The upload limit is 12 MiB. Bookcase holds each JPEG in memory until a worker takes the job or the waiting period expires after one hour. The queue holds up to 100 images and 96 MiB. The worker uses a temporary directory and removes it after recognition, including on error. Bookcase stores the job status, the selected location, the proposed details and any catalog covers for review. Only an accepted review adds copies. When you accept or delete a job, Bookcase removes its temporary covers.
+
+### Complete an existing entry
+
+Open a copy and select **Uzupełnij dane z katalogów**. Go to **Import → Sprawdź** to review the results. The form fills empty fields and shows source links. Check the description, categories, series and volume numbers. Compare the suggested ISBN or ISSN with your copy before you select it. If the copy has a cover, select **Wybierz z katalogu** to try the suggested image. Use **Przywróć** to switch back before saving.
+
+Select **Zapisz** to apply the changes. If someone changed the copy during the lookup, delete the job and start a new one. You can also delete a job to discard the suggestions.
+
+The worker has a 15-minute lease and a 13-minute recognition timeout. It searches in groups of up to six publications while time remains. If the search times out, the worker returns the available results. Submit the photo again if recognition fails or the server restarts during processing. Completed proposals remain available for review after a restart.
 
 ## MCP
 
@@ -100,9 +129,9 @@ The `search` tool accepts a string named `query`. The `fetch` tool accepts a cop
 
 ## Code and tests
 
-- `src/schema.sql` separates publications, series, copies, loans and scan jobs. The pair `source` and `external_id` identifies an imported copy.
-- `src/Catalog.cs` contains the catalog and loan operations. `src/Series.cs` manages series membership and shared volume counts. `src/Scans.cs` handles jobs and review. `src/Mcp.cs` implements the read-only tools.
-- `web/` contains the React components. `ops/` contains the CSV importer and service configuration. The photo worker runs separately.
+- `src/schema.sql` separates publications, series, copies, loans and jobs and covers. The pair `source` and `external_id` identifies an imported copy.
+- `src/Catalog.cs` contains the catalog and loan operations. `src/Series.cs` manages series membership and shared volume counts. `src/Scans.cs` handles jobs and review. `src/Proposals.cs` checks suggestions and `src/Covers.cs` stores and serves images. `src/Mcp.cs` implements the read-only tools.
+- `web/` contains the React components. `ops/` contains the CSV importer and service configuration. The worker runs separately. The browser loads DM Sans and Source Serif 4 from the application. The [font files and licenses](web/fonts) are in the repository.
 
 Run the tests from the repository root. The API tests use an in-process server with a temporary database. The worker tests use a substitute for Codex.
 

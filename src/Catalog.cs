@@ -4,7 +4,7 @@ using Row = System.Collections.Generic.Dictionary<string, object?>;
 static class Catalog
 {
     internal const string View = """
-        SELECT c.id,c.publication,c.identifier,c.source,c.revision,coalesce(pl.name,'') AS photoLocation,
+        SELECT c.id,c.publication,c.identifier,c.source,c.revision,art.source AS coverSource,coalesce(pl.name,'') AS photoLocation,
                t.title,t.author,t.publisher,t.kind,t.language,t.candidates,t.evidence,t.notes,t.subtitle,
                t.categories,t.summary,t.summary_url AS summaryUrl,l.person,l.direction,l.started,l.due,
                (SELECT json_group_array(json_object('name',s.name,'volume',ts.volume,'total',s.total))
@@ -12,6 +12,7 @@ static class Catalog
                coalesce((SELECT direction='in' AND returned IS NOT NULL FROM loans
                          WHERE copy=c.id ORDER BY id DESC LIMIT 1),0) AS archived
         FROM copies c JOIN titles t ON t.id=c.publication
+        LEFT JOIN covers art ON art.copy=c.id
         LEFT JOIN photo_locations pl ON pl.id=c.photo_location
         LEFT JOIN loans l ON l.copy=c.id AND l.returned IS NULL
         """;
@@ -58,7 +59,7 @@ static class Catalog
         }
     }
 
-    internal static long Create(Database db, JsonElement b, string source, long? photoLocation)
+    internal static long Create(Database db, JsonElement b, string source, long? photoLocation, long? scan = null)
     {
         long pub;
         if (b.ValueKind == JsonValueKind.Object && b.TryGetProperty("publication", out _))
@@ -74,11 +75,22 @@ static class Catalog
                 """, b.Text("title", 350, true), b.Text("author", 500), b.Text("language", 30), b.Text("kind", 50, true),
                 b.Text("publisher"), b.Text("subtitle", 500), b.Text("notes", 2000));
             SetDetails(db, pub, b);
+            if (scan != null) Proposals.Sources(db, pub, b);
         }
-        return db.Insert("INSERT INTO copies(publication,source,identifier,photo_location) VALUES(@p0,@p1,@p2,@p3)",
+        var copy = db.Insert("INSERT INTO copies(publication,source,identifier,photo_location) VALUES(@p0,@p1,@p2,@p3)",
             pub, source, Fields.Identifier(b.Text("identifier", 32)), photoLocation);
+        if (b.TryGetProperty("publication", out _))
+        {
+            db.Run("""
+                INSERT INTO covers(copy,image,source) SELECT @p0,art.image,art.source FROM covers art
+                JOIN copies c ON c.id=art.copy WHERE c.publication=@p1 AND art.source!='own'
+                AND (c.identifier='' OR @p2='' OR c.identifier=@p2) ORDER BY c.id LIMIT 1
+                """, copy, pub, Fields.Identifier(b.Text("identifier", 32)));
+        }
+        Covers.Apply(db, copy, b, scan);
+        return copy;
     }
-    static void Edit(Database db, long id, JsonElement b)
+    internal static void Edit(Database db, long id, JsonElement b, long? scan = null)
     {
         var original = db.One("SELECT publication, revision FROM copies WHERE id=@p0", id);
         if ((long)original["revision"]! != b.Number("revision")) throw new Invalid("Ktoś zmienił ten egzemplarz. Odśwież katalog.", 409);
@@ -92,6 +104,8 @@ static class Catalog
         db.Run("UPDATE copies SET revision=revision+1 WHERE publication=@p0", pub);
         if (b.TryGetProperty("photoLocation", out _))
             db.Run("UPDATE copies SET photo_location=@p1 WHERE id=@p0", id, PhotoLocations.Resolve(db, b.Text("photoLocation", 100)));
+        if (scan != null) Proposals.Sources(db, pub, b);
+        Covers.Apply(db, id, b, scan);
         db.Run("UPDATE copies SET identifier=@p1 WHERE id=@p0", id, Fields.Identifier(b.Text("identifier", 32)));
     }
     public static void Map(WebApplication app)
@@ -101,8 +115,8 @@ static class Catalog
             books = Books(db),
             photoLocations = db.Rows("SELECT name FROM photo_locations").Select(r => (string)r["name"]!),
             scans = db.Rows("""
-                SELECT s.id,s.mode,s.state,s.created,s.result,coalesce(pl.name,'') AS photoLocation
-                FROM scans s LEFT JOIN photo_locations pl ON pl.id=s.photo_location ORDER BY s.id DESC
+                SELECT s.id,s.mode,s.state,s.created,s.result,q.copy AS target,q.revision AS targetRevision,coalesce(pl.name,'') AS photoLocation
+                FROM scans s LEFT JOIN lookups q ON q.scan=s.id LEFT JOIN photo_locations pl ON pl.id=s.photo_location ORDER BY s.id DESC
                 """),
             scanner = Access.Enabled("SCAN_TOKEN")
         });

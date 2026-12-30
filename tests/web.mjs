@@ -80,6 +80,37 @@ for (const type of ["loan", "edit", "add", "scan", "copy", "review"]) {
     assert.match(markup, /Kolejny egzemplarz/);
   }
 }
+const copy = { ...example, revision: 1, coverSource: "own" };
+const offer = render(Editor, {
+  db,
+  book: copy,
+  popup: {
+    type: "edit",
+    scan: {
+      target: 1,
+      targetRevision: 1,
+      id: 7,
+      result: JSON.stringify([
+        {
+          author: "Other",
+          publisher: "Publisher",
+          summary: "Change",
+          coverSource: "https://example.org/image",
+          evidence: "https://example.org/book",
+          series: [{ name: "New" }],
+        },
+      ]),
+    },
+  },
+});
+assert.match(offer, /Własna okładka/);
+assert.match(offer, /Wybierz z katalogu/);
+assert.ok(
+  offer.includes("/api/scans/7/cover/0") &&
+    offer.includes("/api/books/1/cover?v=1"),
+);
+assert.match(offer, /value="Publisher"/);
+assert.doesNotMatch(offer, /value="Other"|>Change<|value="New"/);
 if (process.argv[2]) {
   const html = fs.readFileSync(process.argv[2], "utf-8");
   const icon = fs.readFileSync("web/favicon.svg").toString("base64");

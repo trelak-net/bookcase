@@ -15,6 +15,7 @@ static class Snapshot
             b["due"] = null;
             b["started"] = null;
             b.Remove("source");
+            if (b["coverSource"] != null) b["coverUrl"] = Covers.Inline(db, (long)b["id"]!);
         }
         var json = JsonSerializer.Serialize(new { books, scans = Array.Empty<object>(), scanner = false });
         var icon = Convert.ToBase64String(File.ReadAllBytes("wwwroot/favicon.svg"));

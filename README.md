@@ -42,7 +42,7 @@ npm run build
 dotnet run --project Bookcase.csproj
 ```
 
-Open [Bookcase](http://127.0.0.1:7158). Use **Dodaj** to enter a publication. Use **Egzemplarz** in the details to add another copy. Each copy has its own identifier and loan history. Changes to publication details apply to all its copies.
+Open [Bookcase](http://127.0.0.1:7158). Select **Dodaj** to start with a photo. To enter a publication yourself, select **Dodaj ręcznie**. This option is also available when the worker is disabled. Use **Egzemplarz** in the details to add another copy. Each copy has its own identifier and loan history. Changes to publication details apply to all its copies.
 
 Use **Wypożycz** to record who borrowed a copy or who owns a copy that you borrowed. Set an optional due date. **Zarejestruj zwrot** closes the current loan. Copies returned to their owner appear under **Wypożyczenia → Oddane właścicielom**.
 
@@ -109,11 +109,16 @@ The worker uses a separate Codex session with web search to find publication det
 
 ### Add books from a photo
 
-On a phone, tap the camera icon next to **Dodaj**. Bookcase requests the rear camera. The browser or operating system can also show a source chooser. You can also open **Import → Dodaj zdjęcie** and select **Zrób zdjęcie** or **Z galerii**.
+Select **Dodaj** or **Import → Dodaj zdjęcie**. On a phone, select **Zrób zdjęcie** or **Z galerii**. The camera icon next to **Dodaj** opens the camera directly. Bookcase requests the rear camera. The browser or operating system can also show a source chooser. On a computer, select **Wybierz zdjęcie**.
 
 Check the preview. Select one book or several books and set the location. Use **Zrób zdjęcie** to replace the photo. The photo stays in the browser until you select **Wyślij do analizy**.
 
-<img src="docs/screenshots/camera.png" width="290" alt="Photo preview and controls for recognition on a phone">
+Select **Dodaj ręcznie** to open the form for a single publication. **Wróć do zdjęcia** restores the preview. The form keeps the selected location and your entries while you switch between the two views.
+
+<p>
+  <img src="docs/screenshots/add.png" width="40%" alt="Add a book from the camera, gallery or manual form">
+  <img src="docs/screenshots/camera.png" width="40%" alt="Photo preview and controls for recognition on a phone">
+</p>
 
 Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for possible duplicates. To add another copy, select the row and choose **Kolejny egzemplarz** under **Zapisz jako**. Use **Osobny wpis** for a different edition.
 

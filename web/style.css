@@ -925,6 +925,16 @@ fieldset:disabled {
   margin: 6px 0;
   gap: 8px;
 }
+.change-mode {
+  min-height: 42px;
+  justify-self: center;
+  padding-inline: 12px;
+}
+footer + .change-mode {
+  width: 100%;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
 .scan-photo {
   display: grid;
   gap: 10px;
@@ -956,6 +966,13 @@ fieldset:disabled {
   width: 44px;
   padding: 0;
   color: var(--green);
+}
+.awaiting-photo .file-button {
+  flex: 1;
+  min-height: 50px;
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
 }
 .cover-editor .file-button {
   min-height: 36px;
@@ -1143,6 +1160,11 @@ form .place-input input:not([type="checkbox"]) {
   }
 }
 @media (max-width: 740px), (any-pointer: coarse) {
+  .awaiting-photo .file-button:not(.camera) {
+    background: #fffefa;
+    color: var(--ink);
+    border-color: var(--border);
+  }
   .file-button.camera {
     display: inline-flex;
   }

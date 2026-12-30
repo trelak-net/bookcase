@@ -78,21 +78,53 @@ try {
   await preview.evaluate((img) => img.decode());
   await button("Anuluj").click();
   await button("Dodaj").tap();
+  assert.ok(await page.locator(".scan-photo .camera").isVisible());
+  assert.equal(await page.locator(".cover-editor").count(), 0);
+  assert.equal(await page.getByLabel("Tytuł", { exact: true }).count(), 0);
+  await capture(".scan-photo .camera", true);
+  await preview.evaluate((img) => img.decode());
+  const place = page.getByRole("combobox", {
+    name: "Miejsce zrobienia zdjęcia",
+  });
+  await place.fill("Czytelnia");
+  await place.press("Enter");
+  await button("Dodaj ręcznie").tap();
+  assert.equal(await place.inputValue(), "Czytelnia");
+  const title = page.getByLabel("Tytuł", { exact: true });
+  await title.fill("Przykładowy tytuł");
+  await button("Wróć do zdjęcia").tap();
+  assert.ok(await preview.isVisible());
+  assert.ok(await send.isEnabled());
+  await button("Dodaj ręcznie").tap();
+  assert.equal(await title.inputValue(), "Przykładowy tytuł");
   await capture(".cover-editor .camera", true);
   await page.locator(".cover-editor img").evaluate((img) => img.decode());
   assert.match(
     await page.locator(".cover-editor img").getAttribute("src"),
     /^data:image\/jpeg;base64,/,
   );
-  await button("Anuluj").click();
   assert.equal(requests.length, 1);
+  await button("Zapisz").click();
+  await page.locator("dialog").waitFor({ state: "detached" });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].url(), origin + "/api/books");
+  const manual = requests[1].postDataJSON();
+  assert.equal(manual.title, "Przykładowy tytuł");
+  assert.equal(manual.photoLocation, "Czytelnia");
+  assert.ok(manual.coverData);
+  assert.ok(!("photo" in manual));
   scanner = false;
   await page.reload();
   await button("Dodaj").waitFor();
   assert.equal(await page.locator(".shortcut").count(), 0);
+  await button("Dodaj").tap();
+  assert.equal(await title.count(), 0);
+  await button("Dodaj ręcznie").tap();
+  assert.ok(await title.isVisible());
+  assert.equal(requests.length, 2);
   assert.deepEqual(errors, []);
   console.log(
-    "Camera inputs, preview, gallery, replacement, cancellation and JPEG submission passed",
+    "Camera, preview, gallery, cancellation, JPEG submission and manual entry passed",
   );
 } finally {
   await browser.close();

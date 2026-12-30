@@ -66,7 +66,12 @@ function useSaving() {
       wait(false);
     }
   }
-  return { save, busy, message: error && <p role="alert">{error}</p> };
+  return {
+    save,
+    busy,
+    clearError: () => warn(""),
+    message: error && <p role="alert">{error}</p>,
+  };
 }
 function matches(books, v) {
   return books.filter(
@@ -129,7 +134,7 @@ function ScanPhoto({ initial, select, busy }) {
     pick(next);
   }
   return (
-    <div className="scan-photo">
+    <div className={"scan-photo" + (preview ? "" : " awaiting-photo")}>
       {preview && <img src={preview} alt="Podgląd zdjęcia do rozpoznania" />}
       {error && <p role="alert">{error}</p>}
       {file && !preview && !error && (
@@ -294,28 +299,20 @@ function suggested(book, proposal) {
   merged.evidence = combine(book.evidence, proposal.evidence);
   return merged;
 }
-export function Editor({
-  db,
-  book,
-  popup,
-  show,
-  close,
-  open,
-  navigate,
-  reload,
-}) {
-  const { type, scan } = popup;
+export function Editor({ db, book, popup, close, open, navigate, reload }) {
+  const { scan } = popup;
+  const [type, setType] = useState(popup.type);
   const proposals = scan ? matchSeries(JSON.parse(scan.result), db.books) : [];
   const proposal = scan?.target ? proposals[0] : null;
   const [images, setImages] = useState(0);
   const processing = (delta) => setImages((i) => i + delta);
   const stale = scan?.target && book?.revision !== scan.targetRevision;
   const titles = {
-    add: "Dodaj do biblioteki",
+    add: "Dodaj ręcznie",
     edit: scan ? "Sprawdź dane książki" : "Edytuj egzemplarz",
     copy: "Dodaj egzemplarz",
     loan: "Wypożyczenie",
-    scan: "Dodaj zdjęcie",
+    scan: db.scanner ? "Dodaj ze zdjęcia" : "Dodaj do biblioteki",
     review: "Sprawdź rozpoznane pozycje",
   };
   const [v, on] = useState(() =>
@@ -335,7 +332,11 @@ export function Editor({
   );
   const [file, pick] = useState(),
     [rows, update] = useState(() => drafts(scan, db, proposals));
-  const { save, busy, message } = useSaving();
+  const { save, busy, message, clearError } = useSaving();
+  function changeMode(next) {
+    clearError();
+    setType(next);
+  }
   const field = (field, label, required = false, max = 180) => (
     <Field {...{ field, label, required, max, value: v, on }} />
   );
@@ -348,7 +349,7 @@ export function Editor({
   );
   function submit(e) {
     e.preventDefault();
-    if (type === "scan" && !file) return;
+    if (type === "scan" && (!db.scanner || !file)) return;
     save(async () => {
       let result;
       switch (type) {
@@ -416,14 +417,20 @@ export function Editor({
             <option key={s.name} value={s.name} />
           ))}
         </datalist>
-        {type === "add" && (
+        {(type === "scan" || type === "add") && db.scanner && (
+          <div hidden={type !== "scan"}>
+            <ScanPhoto initial={popup.photo} select={pick} busy={busy} />
+          </div>
+        )}
+        {type === "add" && db.scanner && (
           <button
             type="button"
-            className="secondary full"
-            onClick={() => show({ ...popup, type: "scan" })}
+            className="quiet change-mode"
+            disabled={busy || images > 0}
+            onClick={() => changeMode("scan")}
           >
             <Icon name="photo" />
-            Ze zdjęcia jednej lub kilku książek
+            Wróć do zdjęcia
           </button>
         )}
         {["add", "edit", "copy"].includes(type) && (
@@ -495,11 +502,6 @@ export function Editor({
           <>
             {db.scanner ? (
               <>
-                <p>
-                  Agent rozpozna książki w usłudze Codex i usunie zdjęcie.
-                  Następnie wyszuka opisy, serie i okładki w publicznych
-                  katalogach. Przed zapisem sprawdzisz propozycje.
-                </p>
                 <label>
                   Co jest na zdjęciu?
                   <select
@@ -511,7 +513,10 @@ export function Editor({
                   </select>
                 </label>
                 {place}
-                <ScanPhoto initial={popup.photo} select={pick} busy={busy} />
+                <small>
+                  Po wysłaniu agent rozpozna książki w usłudze Codex i usunie
+                  zdjęcie. Przed zapisem sprawdzisz dane i okładki z katalogów.
+                </small>
               </>
             ) : (
               <p className="notice">
@@ -685,7 +690,7 @@ export function Editor({
             <button
               type="button"
               className="primary"
-              onClick={() => show({ ...popup, type: "add" })}
+              onClick={() => changeMode("add")}
             >
               Dodaj ręcznie
             </button>
@@ -710,6 +715,16 @@ export function Editor({
             </button>
           )}
         </footer>
+        {type === "scan" && db.scanner && (
+          <button
+            type="button"
+            className="quiet change-mode"
+            disabled={busy}
+            onClick={() => changeMode("add")}
+          >
+            <Icon name="edit" size={16} /> Dodaj ręcznie
+          </button>
+        )}
       </form>
     </Dialog>
   );

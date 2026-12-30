@@ -277,7 +277,7 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
               )}
               <button
                 className="primary add-book"
-                onClick={() => show({ type: "add" })}
+                onClick={() => show({ type: "scan" })}
                 aria-label="Dodaj"
               >
                 <Icon name="add" size={20} />

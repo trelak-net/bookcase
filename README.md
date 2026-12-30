@@ -1,6 +1,14 @@
 # Bookcase
 
-Bookcase is a shared home library with a Polish web interface. Open a shelf, select a book spine in its photo or search by title, author, ISBN, ISSN or borrower. The search accepts Polish names without diacritics. Select a copy to see its shelf, position and loan history.
+Bookcase is a self-hosted web app for a home library. Its Polish interface lets you search books and magazines by title, author, category, series, ISBN, ISSN or borrower. Search works with or without Polish diacritics.
+
+## Browse the catalog
+
+Open **Katalog**. Use **Kategorie** to select an exact category. Combine it with a series, language, publication type or search text. Select a category or series next to a title to see related books.
+
+A publication can belong to several series. Each series has its own volume number for the publication and an optional total for the series. For example, **3/4** means volume three of four. Select a series to sort by volume and see how many different numbered volumes are in the library. Extra copies of a volume count once.
+
+Select a title to read its description and follow the source link. Use **Edytuj** to change the categories, series, description and HTTPS source address. You can also enter these details when you add a title or review a photo.
 
 ## Run on one computer
 
@@ -12,13 +20,13 @@ npm run build
 dotnet run --project Bookcase.csproj
 ```
 
-Open [Bookcase](http://127.0.0.1:7158). Select **Nowa półka** to create the first shelf. Use **Dodaj** to enter a publication. Use **Egzemplarz** in the details to add another copy of that publication. Each copy has its own location, identifier and loan history. Editing the shared title or author changes all copies of the publication.
+Open [Bookcase](http://127.0.0.1:7158). Use **Dodaj** to enter a publication. Use **Egzemplarz** in the details to add another copy. Each copy has its own identifier and loan history. Changes to publication details apply to all its copies.
 
 Use **Wypożycz** to record who borrowed a copy or who owns a copy that you borrowed. Set an optional due date. **Zarejestruj zwrot** closes the current loan. Copies returned to their owner appear under **Wypożyczenia → Oddane właścicielom**.
 
 ## Data
 
-Bookcase stores the catalog, photos and loans in one SQLite database. Set `BOOKCASE_DATA` to change the data directory. It defaults to `data` in the working directory. Keep this directory and the HTML export private.
+Bookcase stores the catalog, loan history and review queue in one SQLite database. Set `BOOKCASE_DATA` to change the data directory. It defaults to `data` in the working directory. Keep this directory and the HTML export private.
 
 ```sh
 umask 077
@@ -26,29 +34,24 @@ sqlite3 data/books.db ".backup '../library-backup.db'"
 dotnet run --project Bookcase.csproj -- --snapshot ../Bookcase.html
 ```
 
-The HTML file contains the catalog, notes and photo previews. It supports offline search and navigation. The export omits the scan queue, loan history, borrower names and dates from the loan records. Run the export again to include later changes.
+The HTML file contains the catalog and notes. It supports offline search and navigation. The export omits the scan queue, loan history, borrower names and dates from the loan records. Run the export again to include later changes.
 
-### Import a shelf inventory
+### Upgrade a catalog
 
-Use Python 3.11 or later with Pillow. Place the CSV file and its photos in a private directory. Use UTF-8, semicolons and these column names.
+Stop the service and back up the database before an upgrade. Start the new version, or run `dotnet run --project Bookcase.csproj -- --migrate` with the service stopped. Migration keeps the publication and copy IDs, identifiers, loans and pending review text. It removes the previous photo and location data from the active database. Keep old backups and exports private. Generate a new HTML export after migration.
+
+### Import a CSV inventory
+
+Use Python 3.11 or later. Place the CSV file in a private directory. Use UTF-8, semicolons and these column names.
 
 ```text
-Nr;Zdjęcie;Tytuł;Autor / twórca;Język;Rodzaj;Wydawnictwo;Podtytuł / numer;Uwagi;Położenie;ISSN;ISBN-13 (propozycja);Możliwe ISBN-13 (kilka wydań);Źródła numerów
+Nr;Tytuł;Autor / twórca;Język;Rodzaj;Wydawnictwo;Podtytuł / numer;Uwagi;ISSN;ISBN-13 (propozycja);Możliwe ISBN-13 (kilka wydań);Źródła numerów
 ```
 
-`Zdjęcie` is a path relative to the CSV file. Each different photo identifies a shelf. `Nr` must be unique in the file. The importer records the CSV file name and skips a second import with that name. It stores a supplied ISSN on the copy. ISBN suggestions stay separate until you check the edition and save the correct identifier. The editor checks the ISBN-10, ISBN-13 or ISSN check digit.
+`Nr` must be unique in the file. The importer records the CSV file name and skips a second import with that name. It stores a supplied ISSN on the copy. ISBN suggestions stay separate until you check the edition and save the correct identifier. The editor checks the ISBN-10, ISBN-13 or ISSN check digit.
 
 ```sh
-python3 ops/import_csv.py ../inventory/list.csv data/books.db --layout ../inventory/layout.json
-```
-
-The optional layout file maps shelf numbers in order of appearance and copy numbers from `Nr`. Each box contains the left offset, top offset, width and height in percent of the photo.
-
-```json
-{
-  "shelves": { "1": { "name": "Gabinet", "description": "Regał przy oknie" } },
-  "boxes": { "1": [5, 12, 9, 73] }
-}
+python3 ops/import_csv.py ../inventory/list.csv data/books.db
 ```
 
 ## Private network
@@ -79,20 +82,22 @@ The optional Python worker polls Bookcase for one photo at a time. It passes tha
 1. Use a dedicated account with Python 3.11 or later and an authenticated Codex CLI. Install `worker/agent.py` in `~/.local/share/bookcase/` and `ops/bookcase-scan.service` in `~/.config/systemd/user/`.
 2. Generate a random secret with `openssl rand -hex 32`. Put it in `BOOKCASE_SCAN_TOKEN` on the server and in the worker's `~/.config/bookcase/worker.env`. In that file, also set `BOOKCASE_URL` to the private HTTPS origin. Use mode 0600 for both environment files. Restart the server with the updated environment.
 3. Run `systemctl --user daemon-reload` and `systemctl --user enable --now bookcase-scan.service` on the worker host.
-4. Select **Zdjęcia → Dodaj zdjęcie**. Select a shelf and either one book or a whole shelf. Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for probable duplicates.
+4. Select **Zdjęcia → Dodaj zdjęcie**. Specify whether the photo shows one book or several books. Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for probable duplicates.
 
-The upload limit is 12 MiB. A worker has a 15-minute lease and a 13-minute recognition timeout. After three expired leases or a reported failure, the queue offers **Ponów**. Only an accepted review writes the proposed copies to the catalog.
+The upload limit is 12 MiB. Bookcase holds each JPEG in memory until a worker takes the job or the waiting period expires after one hour. The queue holds up to 100 images and 96 MiB. The worker uses a temporary directory and removes it after recognition, including on error. The web app stores only the job status and text for review. Only an accepted review adds copies to the catalog.
+
+The worker has a 15-minute lease and a 13-minute recognition timeout. Submit the photo again if recognition fails or the server restarts during processing. Completed proposals remain available for review after a restart.
 
 ## MCP
 
 Set a separate random `BOOKCASE_MCP_TOKEN` to enable the read-only HTTP endpoint at `/mcp`. Each token needs at least 32 characters. A missing or shorter token disables its corresponding endpoint. The server rejects identical active tokens. Use the HTTP header `Authorization: Bearer <token>`.
 
-The `search` tool accepts a string named `query`. The `fetch` tool accepts a copy ID as a string named `id`. It returns publication data, shelf, position and loan status. It omits photos, personal notes and borrower identities. Keep the web interface, `/api` and `/worker` on the private network.
+The `search` tool accepts a string named `query`. The `fetch` tool accepts a copy ID as a string named `id`. It returns publication data, categories, series, the description, its source and loan status. It omits photos, personal notes and borrower identities. Keep the web interface, `/api` and `/worker` on the private network.
 
 ## Code and tests
 
-- `src/schema.sql` separates publications, copies, shelves, photos, loans and scan jobs. The pair `source` and `external_id` identifies an imported copy.
-- `src/Catalog.cs` contains the catalog and loan operations. `src/Scans.cs` handles jobs and review. `src/Mcp.cs` implements the read-only tools.
+- `src/schema.sql` separates publications, series, copies, loans and scan jobs. The pair `source` and `external_id` identifies an imported copy.
+- `src/Catalog.cs` contains the catalog and loan operations. `src/Series.cs` manages series membership and shared volume counts. `src/Scans.cs` handles jobs and review. `src/Mcp.cs` implements the read-only tools.
 - `web/` contains the React components. `ops/` contains the CSV importer and service configuration. The photo worker runs separately.
 
 Run the tests from the repository root. The API tests use an in-process server with a temporary database. The worker tests use a substitute for Codex.

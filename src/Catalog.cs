@@ -4,19 +4,63 @@ using Row = System.Collections.Generic.Dictionary<string, object?>;
 static class Catalog
 {
     internal const string View = """
-        SELECT c.id,c.publication,c.shelf,c.position,c.identifier,c.source,c.photo,c.box,c.revision,
+        SELECT c.id,c.publication,c.identifier,c.source,c.revision,
                t.title,t.author,t.publisher,t.kind,t.language,t.candidates,t.evidence,t.notes,t.subtitle,
-               s.name AS location,s.description,l.person,l.direction,l.started,l.due,
+               t.categories,t.summary,t.summary_url AS summaryUrl,l.person,l.direction,l.started,l.due,
+               (SELECT json_group_array(json_object('name',s.name,'volume',ts.volume,'total',s.total))
+                FROM title_series ts JOIN series s ON ts.series=s.id WHERE ts.publication=t.id) AS series,
                coalesce((SELECT direction='in' AND returned IS NOT NULL FROM loans
                          WHERE copy=c.id ORDER BY id DESC LIMIT 1),0) AS archived
-        FROM copies c JOIN titles t ON t.id=c.publication JOIN shelves s ON s.id=c.shelf
+        FROM copies c JOIN titles t ON t.id=c.publication
         LEFT JOIN loans l ON l.copy=c.id AND l.returned IS NULL
         """;
-    internal static long Create(Database db, JsonElement b, long shelf, long? photo = null, string? box = null, string source = "manual")
+
+    internal static string[] Categories(Row row) => JsonSerializer.Deserialize<string[]>((string)row["categories"]!)!;
+    internal static List<Row> Books(Database db)
     {
-        db.One("SELECT id FROM shelves WHERE id=@p0", shelf);
+        var rows = db.Rows(View + " ORDER BY c.id");
+        foreach (var row in rows)
+        {
+            row["categories"] = Categories(row);
+            row["series"] = JsonSerializer.Deserialize<JsonElement>((string)row["series"]!);
+        }
+        return rows;
+    }
+
+    static void SetDetails(Database db, long publication, JsonElement b)
+    {
+        Series.Set(db, publication, b);
+        if (b.TryGetProperty("categories", out var names))
+        {
+            if (names.ValueKind != JsonValueKind.Array || names.GetArrayLength() > 20)
+                throw new Invalid("Wybierz do 20 kategorii.");
+            var categories = new List<string>();
+            foreach (var value in names.EnumerateArray())
+            {
+                if (value.ValueKind != JsonValueKind.String) throw new Invalid("Nieprawidłowa kategoria.");
+                var name = string.Join(' ', value.GetString()!.Normalize().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                if (name.Length is 0 or > 70 || name.Any(char.IsControl) || name.Contains(','))
+                    throw new Invalid("Nazwa kategorii powinna mieć od 1 do 70 znaków, bez przecinka.");
+                if (!categories.Contains(name, StringComparer.OrdinalIgnoreCase)) categories.Add(name);
+            }
+            db.Run("UPDATE titles SET categories=@p1 WHERE id=@p0", publication, JsonSerializer.Serialize(categories));
+        }
+        if (b.TryGetProperty("summary", out _) || b.TryGetProperty("summaryUrl", out _))
+        {
+            var url = b.Text("summaryUrl", 2048);
+            var summary = b.Text("summary", 4000);
+            if (url != "" && (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != "https" ||
+                u.UserInfo.Length != 0 || u.Host.Length == 0 || url.Any(char.IsControl)))
+                throw new Invalid("Podaj adres HTTPS źródła opisu.");
+            if (summary == "" && url != "") throw new Invalid("Wpisz opis albo usuń link do źródła.");
+            db.Run("UPDATE titles SET summary=@p1, summary_url=@p2 WHERE id=@p0", publication, summary, url);
+        }
+    }
+
+    internal static long Create(Database db, JsonElement b, string source = "manual")
+    {
         long pub;
-        if (b.TryGetProperty("publication", out _))
+        if (b.ValueKind == JsonValueKind.Object && b.TryGetProperty("publication", out _))
         {
             pub = b.Number("publication");
             db.One("SELECT id FROM titles WHERE id=@p0", pub);
@@ -28,62 +72,34 @@ static class Catalog
                 VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6)
                 """, b.Text("title", 350, true), b.Text("author", 500), b.Text("language", 30), b.Text("kind", 50, true),
                 b.Text("publisher"), b.Text("subtitle", 500), b.Text("notes", 2000));
+            SetDetails(db, pub, b);
         }
-        return db.Insert("""
-            INSERT INTO copies(publication,shelf,position,source,identifier,photo,box)
-            VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6)
-            """, pub, shelf, b.Text("position"), source, Fields.Identifier(b.Text("identifier", 32)), photo, box);
-    }
-    static void Check(Database db, long id, JsonElement b)
-    {
-        var current = db.One("SELECT revision FROM copies WHERE id=@p0", id);
-        if ((long)current["revision"]! != b.Number("revision")) throw new Invalid("Ktoś zmienił ten egzemplarz. Odśwież katalog.", 409);
+        return db.Insert("INSERT INTO copies(publication,source,identifier) VALUES(@p0,@p1,@p2)",
+            pub, source, Fields.Identifier(b.Text("identifier", 32)));
     }
     static void Edit(Database db, long id, JsonElement b)
     {
-        Check(db, id, b);
-        var shelf = b.Number("shelf");
-        db.One("SELECT id FROM shelves WHERE id=@p0", shelf);
-        var original = db.One("SELECT * FROM copies WHERE id=@p0", id);
-        var changed = shelf != (long)original["shelf"]! || b.Text("position") != (string)original["position"]!;
+        var original = db.One("SELECT publication, revision FROM copies WHERE id=@p0", id);
+        if ((long)original["revision"]! != b.Number("revision")) throw new Invalid("Ktoś zmienił ten egzemplarz. Odśwież katalog.", 409);
+        var pub = (long)original["publication"]!;
         db.Run("""
             UPDATE titles SET title=@p0,author=@p1,publisher=@p2,language=@p3,kind=@p4,subtitle=@p5,notes=@p6
             WHERE id=@p7
             """, b.Text("title", 350, true), b.Text("author", 500), b.Text("publisher"), b.Text("language", 30),
-            b.Text("kind", 50, true), b.Text("subtitle", 500), b.Text("notes", 2000), original["publication"]);
-        db.Run("UPDATE copies SET revision=revision+1 WHERE publication=@p0", original["publication"]);
-        db.Run("""
-            UPDATE copies SET shelf=@p1,position=@p2,identifier=@p3,
-              photo=CASE WHEN @p4 THEN NULL ELSE photo END, box=CASE WHEN @p4 THEN NULL ELSE box END
-            WHERE id=@p0
-            """, id, shelf, b.Text("position"), Fields.Identifier(b.Text("identifier", 32)), changed);
+            b.Text("kind", 50, true), b.Text("subtitle", 500), b.Text("notes", 2000), pub);
+        SetDetails(db, pub, b);
+        db.Run("UPDATE copies SET revision=revision+1 WHERE publication=@p0", pub);
+        db.Run("UPDATE copies SET identifier=@p1 WHERE id=@p0", id, Fields.Identifier(b.Text("identifier", 32)));
     }
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/catalog", (Database db) => new
         {
-            shelves = db.Rows("SELECT * FROM shelves ORDER BY id"),
-            books = db.Rows(View + " ORDER BY c.id"),
-            scans = db.Rows("SELECT id,shelf,photo,mode,state,created,result FROM scans WHERE state NOT IN ('done','cancelled') ORDER BY id DESC"),
+            books = Books(db),
+            scans = db.Rows("SELECT id,mode,state,created,result FROM scans ORDER BY id DESC"),
             scanner = Access.Enabled("SCAN_TOKEN")
         });
-        app.MapGet("/api/photos/{id:long}", (long id, bool? small, Database db) =>
-        {
-            var data = db.One("SELECT CASE WHEN @p1 THEN coalesce(preview,jpeg) ELSE jpeg END AS image FROM photos WHERE id=@p0", id, small == true);
-            return Results.File((byte[])data["image"]!, "image/jpeg");
-        });
-        app.MapPost("/api/shelves", (Database db, JsonElement b) => new
-        {
-            id = db.Insert(
-            "INSERT INTO shelves(name,description) VALUES(@p0,@p1)", b.Text("name", 100, true), b.Text("description"))
-        });
-        app.MapPut("/api/shelves/{id:long}", (Database db, long id, JsonElement b) =>
-        {
-            if (db.Run("UPDATE shelves SET name=@p1,description=@p2 WHERE id=@p0", id, b.Text("name", 100, true), b.Text("description")) == 0)
-                throw new Invalid("Brak półki.", 404);
-            return Results.Ok();
-        });
-        app.MapPost("/api/books", (Database db, JsonElement b) => new { id = db.Write(() => Create(db, b, b.Number("shelf"))) });
+        app.MapPost("/api/books", (Database db, JsonElement b) => new { id = db.Write(() => Create(db, b)) });
         app.MapPut("/api/books/{id:long}", (Database db, long id, JsonElement b) => db.Write(() =>
         {
             Edit(db, id, b); return Results.Ok();

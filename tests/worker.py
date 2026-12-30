@@ -27,6 +27,27 @@ class WorkerTest(unittest.TestCase):
         with patch.object(agent.subprocess, "run", side_effect=capture):
             self.assertEqual(agent.recognize({"mode": "book", "jpeg": "ZmFrZQ=="}), [])
 
+    def test_image_cleanup(self):
+        for error in [False, True]:
+            folders = []
+
+            def recognize(command, folders=folders, error=error, **options):
+                folder = Path(options["cwd"])
+                folders.append(folder)
+                self.assertEqual((folder / "photo.jpg").read_bytes(), b"fake")
+                if error:
+                    raise OSError()
+                (folder / "result.json").write_text('{"items":[]}')
+
+            with patch.object(agent.subprocess, "run", side_effect=recognize):
+                job = {"mode": "group", "jpeg": "ZmFrZQ=="}
+                if error:
+                    with self.assertRaises(OSError):
+                        agent.recognize(job)
+                else:
+                    agent.recognize(job)
+            self.assertFalse(folders[0].exists())
+
     def test_pull_and_submit(self):
         with tempfile.TemporaryDirectory() as d:
             binary = Path(d) / "codex"
@@ -35,7 +56,7 @@ set -eu
 test -z "${BOOKCASE_SCAN_TOKEN:-}"
 test -f schema.json
 test "$(cat photo.jpg)" = fake
-echo '{"items":[{"title":"Test","author":"A","kind":"Album","identifier":"","language":"PL","position":"1","box":[1,2,3,4]}]}' >result.json
+echo '{"items":[{"title":"Test","author":"A","kind":"Album","identifier":"","language":"PL"}]}' >result.json
 """)
             binary.chmod(0o700)
             with (
@@ -50,7 +71,7 @@ echo '{"items":[{"title":"Test","author":"A","kind":"Album","identifier":"","lan
                     {
                         "lease": "example",
                         "jpeg": base64.b64encode(b"fake").decode(),
-                        "mode": "shelf",
+                        "mode": "group",
                         "id": 9,
                     },
                     None,

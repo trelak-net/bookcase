@@ -1,12 +1,25 @@
 import React, { useEffect, useState } from "react";
-import { Icon, photo, api, Dialog, Photo, Badge, offline, fold } from "./ui";
+import {
+  Icon,
+  api,
+  Dialog,
+  Badge,
+  offline,
+  fold,
+  Labels,
+  seriesOf,
+} from "./ui";
+import { Metadata } from "./metadata";
 const empty = {
   title: "",
   author: "",
   language: "PL",
   kind: "Książka",
   publisher: "",
-  position: "",
+  categories: [],
+  series: [],
+  summary: "",
+  summaryUrl: "",
   identifier: "",
   notes: "",
   subtitle: "",
@@ -86,16 +99,17 @@ export function Scans({ db, show, reload, close }) {
       {!db.scans.length && <div className="empty">Nie ma zdjęć w kolejce.</div>}
       {db.scans.map((s) => (
         <div key={s.id} className="job">
-          <img alt="" src={photo(s.photo)} />
           <div>
-            <strong>{db.shelves.find((a) => a.id === s.shelf)?.name}</strong>
+            <strong>
+              {s.mode === "group" ? "Kilka książek" : "Jedna książka"}
+            </strong>
             <small>
               {
                 {
                   waiting: "Czeka na agenta",
                   working: "Rozpoznawanie…",
                   review: "Do sprawdzenia",
-                  failed: "Nie udało się rozpoznać",
+                  failed: "Nie udało się rozpoznać. Dodaj zdjęcie ponownie.",
                 }[s.state]
               }
             </small>
@@ -108,24 +122,10 @@ export function Scans({ db, show, reload, close }) {
               Sprawdź
             </button>
           )}
-          {s.state === "failed" && (
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
-                save(async () => {
-                  await api("/api/scans/" + s.id + "/retry", {});
-                  await reload();
-                })
-              }
-            >
-              Ponów
-            </button>
-          )}
           <button
             disabled={busy}
             onClick={() => {
-              if (confirm("Usunąć zdjęcie z kolejki?"))
+              if (confirm("Usunąć zlecenie i jego wyniki?"))
                 save(async () => {
                   await api("/api/scans/" + s.id, undefined, "DELETE");
                   await reload();
@@ -144,18 +144,10 @@ function drafts(scan, db) {
   if (!scan) return [];
   return JSON.parse(scan.result).map((v, i) => {
     const b = { ...empty, language: "" };
-    for (const key of [
-      "title",
-      "author",
-      "language",
-      "kind",
-      "position",
-      "identifier",
-    ])
+    for (const key of ["title", "author", "language", "kind", "identifier"])
       if (typeof v?.[key] === "string" && v[key]) b[key] = v[key];
     return {
       ...b,
-      box: v?.box ?? null,
       include: !!b.title && !same(db.books, b),
       key: i,
     };
@@ -177,28 +169,22 @@ export function Editor({
     edit: "Edytuj egzemplarz",
     copy: "Dodaj drugi egzemplarz",
     loan: "Wypożyczenie",
-    shelf: popup.shelf && popup.existing ? "Edytuj półkę" : "Nowa półka",
     scan: "Dodaj zdjęcie",
     review: "Sprawdź rozpoznane pozycje",
   };
   const [v, on] = useState(() =>
-    type === "shelf"
-      ? popup.existing || { name: "", description: "" }
-      : type === "edit"
-        ? book
-        : type === "copy"
-          ? {
-              publication: book.publication,
-              shelf: book.shelf,
-              identifier: book.identifier,
-              position: "",
-            }
-          : {
-              ...empty,
-              shelf: popup.shelf,
-              direction: book?.archived ? "in" : "out",
-              mode: "shelf",
-            },
+    type === "edit"
+      ? book
+      : type === "copy"
+        ? {
+            publication: book.publication,
+            identifier: book.identifier,
+          }
+        : {
+            ...empty,
+            direction: book?.archived ? "in" : "out",
+            mode: "group",
+          },
   );
   const [file, pick] = useState(),
     [rows, update] = useState(() => drafts(scan, db));
@@ -206,34 +192,11 @@ export function Editor({
   const field = (field, label, required = false, max = 180) => (
     <Field {...{ field, label, required, max, value: v, on }} />
   );
-  const shelf = (
-    <label>
-      Półka
-      <select
-        required
-        value={v.shelf}
-        onChange={(e) => on({ ...v, shelf: Number(e.target.value) })}
-      >
-        {db.shelves.map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.name}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
   function submit(e) {
     e.preventDefault();
     save(async () => {
       let result;
       switch (type) {
-        case "shelf":
-          await api(
-            "/api/shelves" + (v.id ? "/" + v.id : ""),
-            v,
-            v.id ? "PUT" : "POST",
-          );
-          break;
         case "edit":
           await api("/api/books/" + v.id, v, "PUT");
           break;
@@ -245,10 +208,7 @@ export function Editor({
           });
           break;
         case "scan":
-          await api(
-            "/api/scans/" + v.shelf + "/" + v.mode,
-            await convert(file),
-          );
+          await api("/api/scans/" + v.mode, await convert(file));
           break;
         case "review":
           await api("/api/scans/" + scan.id + "/accept", {
@@ -264,13 +224,18 @@ export function Editor({
       else {
         close();
         if (type === "scan") navigate("scans");
-        if (type === "review") navigate("shelves", scan.shelf);
+        if (type === "review") navigate("all");
       }
     });
   }
   return (
     <Dialog title={titles[type]} close={close}>
       <form onSubmit={submit}>
+        <datalist id="seriesNames">
+          {seriesOf(db.books).map((s) => (
+            <option key={s.name} value={s.name} />
+          ))}
+        </datalist>
         {type === "add" && (
           <button
             type="button"
@@ -278,7 +243,7 @@ export function Editor({
             onClick={() => show({ ...popup, type: "scan" })}
           >
             <Icon name="photo" />
-            Ze zdjęcia książki lub półki
+            Ze zdjęcia jednej lub kilku książek
           </button>
         )}
         {["add", "edit"].includes(type) && (
@@ -297,6 +262,7 @@ export function Editor({
             </div>
             {field("publisher", "Wydawnictwo")}
             {field("subtitle", "Podtytuł lub numer czasopisma", false, 500)}
+            <Metadata books={db.books} value={v} on={on} />
             {field("notes", "Uwagi", false, 2000)}
           </>
         )}
@@ -318,10 +284,6 @@ export function Editor({
                 ))}
               </div>
             )}
-            <div className="pair">
-              {shelf}
-              {field("position", "Położenie")}
-            </div>
           </>
         )}
         {type === "loan" && (
@@ -352,28 +314,22 @@ export function Editor({
             />
           </>
         )}
-        {type === "shelf" && (
-          <>
-            {field("name", "Nazwa półki", true, 100)}
-            {field("description", "Opis, np. gabinet przy oknie")}
-          </>
-        )}
         {type === "scan" && (
           <>
             {db.scanner ? (
               <>
                 <p>
                   Agent wyśle to zdjęcie do usługi Codex w celu rozpoznania.
-                  Przed zapisem sprawdzisz wynik i wybierzesz książki.
+                  Bookcase i agent usuną zdjęcie po analizie. Przed zapisem
+                  sprawdzisz odczytane dane.
                 </p>
-                {shelf}
                 <label>
                   Co jest na zdjęciu?
                   <select
                     onChange={(e) => on({ ...v, mode: e.target.value })}
                     value={v.mode}
                   >
-                    <option value="shelf">Cała półka</option>
+                    <option value="group">Kilka książek</option>
                     <option value="book">Jedna książka</option>
                   </select>
                 </label>
@@ -397,7 +353,6 @@ export function Editor({
         )}
         {type === "review" && (
           <>
-            <Photo id={scan.photo} />
             <p>
               Pozycje o podobnym tytule są domyślnie odznaczone. Sprawdź każdy
               numer przed zapisem.
@@ -419,33 +374,33 @@ export function Editor({
                     Dodaj {i + 1}
                     {same(db.books, r) ? " · możliwy duplikat" : ""}
                   </label>
-                  {[
-                    "title",
-                    "author",
-                    "language",
-                    "kind",
-                    "position",
-                    "identifier",
-                  ].map((k, j) => (
-                    <Field
-                      key={k}
-                      value={r}
-                      on={change}
-                      max={k === "title" ? 350 : k === "author" ? 500 : 180}
-                      required={r.include && (k === "title" || k === "kind")}
-                      field={k}
-                      label={
-                        [
-                          "Tytuł",
-                          "Autor",
-                          "Język",
-                          "Rodzaj",
-                          "Położenie",
-                          "ISBN / ISSN",
-                        ][j]
-                      }
-                    />
-                  ))}{" "}
+                  <fieldset disabled={!r.include}>
+                    {" "}
+                    {["title", "author", "language", "kind", "identifier"].map(
+                      (k, j) => (
+                        <Field
+                          key={k}
+                          value={r}
+                          on={change}
+                          max={k === "title" ? 350 : k === "author" ? 500 : 180}
+                          required={
+                            r.include && (k === "title" || k === "kind")
+                          }
+                          field={k}
+                          label={
+                            [
+                              "Tytuł",
+                              "Autor",
+                              "Język",
+                              "Rodzaj",
+                              "ISBN / ISSN",
+                            ][j]
+                          }
+                        />
+                      ),
+                    )}
+                    <Metadata books={db.books} value={r} on={change} />
+                  </fieldset>
                 </fieldset>
               );
             })}
@@ -481,7 +436,9 @@ export function Editor({
           ) : (
             <button
               className="primary"
-              disabled={busy || (!db.shelves.length && type === "scan")}
+              disabled={
+                busy || (type === "review" && !rows.some((r) => r.include))
+              }
             >
               {busy
                 ? "Zapisywanie…"
@@ -497,7 +454,7 @@ export function Editor({
     </Dialog>
   );
 }
-export function Details({ book: b, close, show, navigate, reload, db }) {
+export function Details({ book: b, close, show, browse, reload }) {
   const [history, set] = useState([]),
     [err, fail] = useState("");
   const { save, busy, message } = useSaving();
@@ -507,7 +464,6 @@ export function Details({ book: b, close, show, navigate, reload, db }) {
         .then(set)
         .catch((e) => fail(e.message));
   }, [b.id, b.revision]);
-  const id = b.photo || db.shelves.find((s) => s.id === b.shelf)?.photo;
   const openLoan = history.find((l) => !l.returned);
   return (
     <Dialog title={b.title} close={close}>
@@ -519,18 +475,20 @@ export function Details({ book: b, close, show, navigate, reload, db }) {
           <Badge book={b} />
           {b.due && <span>Zwrot do {b.due}</span>}
         </div>
-        <button
-          className="location"
-          onClick={() => {
-            close();
-            navigate("shelves", b.shelf);
-          }}
-        >
-          <Icon name="pin" />
-          {[b.location, b.position].filter(Boolean).join(" · ")}
-          <Icon name="right" />
-        </button>
-        <Photo id={id} books={[b]} />
+        <Labels book={b} browse={browse} />
+        {b.summary && (
+          <section className="summary">
+            <h3>O czym jest?</h3>
+            <p>{b.summary}</p>
+            {b.summaryUrl && (
+              <a target="_blank" rel="noreferrer" href={b.summaryUrl}>
+                Źródło opisu ·{" "}
+                {new URL(b.summaryUrl).hostname.replace(/^www[.]/, "")}{" "}
+                <Icon name="open" size={14} />
+              </a>
+            )}
+          </section>
+        )}
         {!offline && (
           <div className="actions">
             {b.direction ? (
@@ -602,7 +560,7 @@ export function Details({ book: b, close, show, navigate, reload, db }) {
             .filter((s) => /^https:\/\//.test(s))
             .map((s, i) => (
               <a href={s} key={s} target="_blank" rel="noreferrer">
-                Źródło {i + 1}
+                Źródło ISBN / ISSN {i + 1}
                 <Icon name="open" size={14} />
               </a>
             ))}

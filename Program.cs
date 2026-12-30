@@ -4,6 +4,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
+if (args is ["--migrate"])
+{
+    var path = Path.Combine(Environment.GetEnvironmentVariable("BOOKCASE_DATA") ?? "data", "books.db");
+    if (!File.Exists(path)) throw new FileNotFoundException("Catalog not found.", path);
+    using var database = new Database(path);
+    database.Initialize();
+    return;
+}
 if (args is ["--snapshot", var dest])
 {
     Snapshot.Save(Environment.GetEnvironmentVariable("BOOKCASE_DATA") ?? "data", dest);
@@ -25,6 +33,8 @@ public static class Bookcase
         var path = Path.Combine(root, "books.db");
         using (var startup = new Database(path)) startup.Initialize();
         builder.Services.AddScoped(_ => new Database(path));
+        builder.Services.AddSingleton<Uploads>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Uploads>());
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.Limits.MaxRequestBodySize = 12 * 1024 * 1024;
@@ -59,7 +69,7 @@ public static class Bookcase
                 var err = ex switch
                 {
                     Invalid e => e,
-                    SqliteException { SqliteErrorCode: 19 } => new Invalid("Taki wpis już istnieje lub lokalizacja jest nieprawidłowa.", 409),
+                    SqliteException { SqliteErrorCode: 19 } => new Invalid("Wpis koliduje z danymi w katalogu.", 409),
                     SqliteException => new Invalid("Błąd bazy danych.", 500),
                     _ => new Invalid("Nieprawidłowe żądanie.")
                 };

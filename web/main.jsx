@@ -1,26 +1,32 @@
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { List, Icon, offline, api, photo, Photo, filterBooks } from "./ui";
+import {
+  List,
+  Icon,
+  offline,
+  api,
+  filterBooks,
+  categoriesOf,
+  seriesOf,
+} from "./ui";
 import { Editor, Details, Scans } from "./forms";
 import "./style.css";
 
 export function App({ initial = globalThis.bookcaseSnapshot }) {
   const [db, set] = useState(initial),
     [search, type] = useState(""),
-    [page, view] = useState("shelves"),
-    [shelf, setShelf] = useState(0),
+    [page, view] = useState("all"),
     [popup, show] = useState(null),
-    [highlight, hover] = useState(0),
     [lang, language] = useState(""),
-    [kind, category] = useState(""),
-    [sort, order] = useState("place"),
+    [kind, setKind] = useState(""),
+    [category, setCategory] = useState(""),
+    [series, setSeries] = useState(""),
+    [sort, order] = useState("title"),
     [loans, tab] = useState("active"),
     [error, fail] = useState("");
   const input = useRef(null);
   const books = db?.books || [],
-    shelves = db?.shelves || [],
-    scans = db?.scans || [],
-    current = shelves.find((s) => s.id === shelf);
+    scans = db?.scans || [];
   const selected = books.find((b) => b.id === popup?.id);
   const active = books.filter((b) => !b.archived),
     borrowed = books.filter((b) => b.direction);
@@ -31,14 +37,20 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
     fail("");
     return data;
   }
-  function navigate(next, n = 0) {
-    view(next);
-    setShelf(n);
+  function changeSeries(name) {
+    setSeries(name);
+    order(name ? "volume" : "title");
+  }
+  function clear() {
     type("");
     language("");
-    category("");
-    order("place");
-    hover(0);
+    setKind("");
+    setCategory("");
+    changeSeries("");
+  }
+  function navigate(next) {
+    view(next);
+    clear();
     window.scrollTo(0, 0);
   }
   function open(book) {
@@ -49,12 +61,11 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
     show(null);
     if (!offline) history.replaceState(null, "", location.pathname);
   }
-  function add(mode = "add") {
-    show({
-      type: mode,
-      shelf: shelf || shelves[0]?.id || 0,
-      existing: mode === "shelf" ? current : null,
-    });
+  function browse(field, value) {
+    close();
+    navigate("all");
+    if (field === "series") changeSeries(value);
+    else setCategory(value);
   }
   useEffect(() => {
     function hash() {
@@ -87,41 +98,36 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
   }, [db]);
   if (!db)
     return <main className="empty">{error || "Wczytywanie katalogu…"}</main>;
-  const searching = search.trim().length > 0;
-  const grid = page === "shelves" && !current && !searching;
-  const jobs = page === "scans" && !searching;
-  const loanPage = page === "loans" && !searching;
-  const pool = searching
-    ? books
-    : loanPage
-      ? books.filter((b) =>
-          loans === "archive"
-            ? b.archived
-            : loans === "active"
-              ? b.direction
-              : b.direction === loans,
-        )
-      : current
-        ? active.filter((b) => b.shelf === shelf)
-        : active;
-  let results = filterBooks(pool, search).filter(
-    (b) => (!lang || b.language === lang) && (!kind || kind === b.kind),
+  const jobs = page === "scans",
+    loanPage = page === "loans";
+  const pool = loanPage
+    ? books.filter((b) =>
+        loans === "archive"
+          ? b.archived
+          : loans === "active"
+            ? b.direction
+            : b.direction === loans,
+      )
+    : active;
+  const results = filterBooks(pool, search, { category, series, lang, kind });
+  const byVolume = (b) =>
+    b.series?.find((s) => s.name === series)?.volume ?? Infinity;
+  results.sort(
+    (a, b) =>
+      (sort === "volume"
+        ? byVolume(a) - byVolume(b)
+        : a[sort].localeCompare(b[sort], "pl")) ||
+      a.title.localeCompare(b.title, "pl"),
   );
-  if (sort !== "place")
-    results.sort((a, b) => a[sort].localeCompare(b[sort], "pl"));
-  else results.sort((a, b) => a.shelf - b.shelf || a.id - b.id);
-  const title = searching
-    ? "Wyniki wyszukiwania"
-    : grid
-      ? "Moje półki"
-      : current?.name ||
-        {
-          all: "Katalog",
-          loans: "Wypożyczenia",
-          scans: "Zdjęcia do sprawdzenia",
-        }[page];
+  const names = seriesOf(books);
+  const cycle = names.find((s) => s.name === series);
+  const known = active.flatMap((b) =>
+    (b.series || [])
+      .filter((s) => s.name === series && s.volume)
+      .map((s) => s.volume),
+  );
+  const owned = new Set(known).size;
   const nav = [
-    ["shelves", "grid", "Półki", shelves.length],
     ["all", "books", "Katalog", active.length],
     ["loans", "swap", "Wypożyczenia", borrowed.length],
     ...(!offline ? [["scans", "photo", "Zdjęcia", scans.length]] : []),
@@ -135,12 +141,18 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
     reload,
     popup,
     book: selected,
+    browse,
   };
+  const filtered = category || series || lang || kind || search;
+  const options = (key) =>
+    [...new Set(books.map((b) => b[key]))]
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b, "pl"));
   return (
     <>
       <header className="top">
         <div className="wrap">
-          <button className="logo" onClick={() => navigate("shelves")}>
+          <button className="logo" onClick={() => navigate("all")}>
             <span>
               <Icon name="books" size={26} />
             </span>
@@ -151,18 +163,21 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
             <input
               ref={input}
               value={search}
-              placeholder="Szukaj tytułu, autora, ISBN lub osoby…"
+              aria-label="Szukaj w katalogu"
+              placeholder="Tytuł, autor, kategoria, seria, ISBN…"
               onChange={(e) => {
+                if (jobs) view("all");
                 type(e.target.value);
-                category("");
-                language("");
               }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") type("");
               }}
             />
             {search ? (
-              <button aria-label="Wyczyść" onClick={() => type("")}>
+              <button
+                aria-label="Wyczyść wyszukiwanie"
+                onClick={() => type("")}
+              >
                 <Icon name="close" />
               </button>
             ) : (
@@ -172,10 +187,7 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
           {offline ? (
             <span className="snapshot">Podgląd offline</span>
           ) : (
-            <button
-              className="primary"
-              onClick={() => add(shelves.length ? "add" : "shelf")}
-            >
+            <button className="primary" onClick={() => show({ type: "add" })}>
               <Icon name="add" size={21} />
               Dodaj
             </button>
@@ -185,7 +197,7 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
           {nav.map(([key, icon, text, n]) => (
             <button
               key={key}
-              className={page === key && !searching ? "active" : ""}
+              className={page === key ? "active" : ""}
               onClick={() => navigate(key)}
             >
               <Icon name={icon} />
@@ -197,79 +209,46 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
       </header>
       <main className="wrap">
         {error && <p role="alert">{error}</p>}
-        {current && !searching && (
-          <button className="back" onClick={() => navigate("shelves")}>
-            <Icon name="back" />
-            Wszystkie półki
-          </button>
-        )}
         <div className="title">
           <div>
-            <h1>{title}</h1>
-            <p>
-              {grid
-                ? active.length + " pozycji"
-                : jobs
-                  ? "Zatwierdź rozpoznane pozycje przed dodaniem do katalogu."
-                  : (current && !searching && current.description
-                      ? current.description + " · "
-                      : "") +
-                    "Liczba pozycji: " +
-                    results.length}
+            <h1>
+              {jobs
+                ? "Zdjęcia do sprawdzenia"
+                : loanPage
+                  ? "Wypożyczenia"
+                  : "Katalog"}
+            </h1>
+            <p aria-live="polite">
+              {jobs
+                ? "Sprawdź odczytane tytuły przed dodaniem do katalogu."
+                : "Liczba pozycji: " + results.length}
+              {cycle && owned > 0 && (
+                <span>
+                  {" "}
+                  · Tomy w bibliotece: {owned}
+                  {cycle.total ? " z " + cycle.total : ""}
+                </span>
+              )}
             </p>
           </div>
-          {!offline && (grid || jobs || current) && !searching && (
+          {jobs ? (
             <button
               className="secondary"
-              onClick={() => add(jobs && shelves.length ? "scan" : "shelf")}
+              onClick={() => show({ type: "scan" })}
             >
-              <Icon name={grid ? "add" : jobs ? "photo" : "edit"} />
-              {grid || !shelves.length
-                ? "Nowa półka"
-                : jobs
-                  ? "Dodaj zdjęcie"
-                  : "Edytuj półkę"}
+              <Icon name="photo" />
+              Dodaj zdjęcie
             </button>
+          ) : (
+            filtered && (
+              <button className="secondary" onClick={clear}>
+                <Icon name="close" size={16} />
+                Wyczyść filtry
+              </button>
+            )
           )}
         </div>
-        {grid ? (
-          <section className="grid">
-            {shelves.map((s) => {
-              const bs = active.filter((b) => b.shelf === s.id),
-                out = bs.filter((b) => b.direction === "out").length;
-              return (
-                <button
-                  className="shelf"
-                  key={s.id}
-                  onClick={() => navigate("shelves", s.id)}
-                >
-                  <div className="thumb">
-                    {s.photo ? (
-                      <img alt="" src={photo(s.photo, true)} />
-                    ) : (
-                      <Icon name="books" size={52} />
-                    )}
-                    <span>
-                      <Icon name="books" size={15} />
-                      {bs.length}
-                    </span>
-                  </div>
-                  <div className="caption">
-                    <div>
-                      <strong>{s.name}</strong>
-                      <small>
-                        {s.description || "Bez opisu"}
-                        {out ? " · Poza domem: " + out : ""}
-                      </small>
-                    </div>
-                    <Icon name="right" />
-                  </div>
-                </button>
-              );
-            })}
-            {!shelves.length && <p>Dodaj pierwszą półkę, aby zacząć.</p>}
-          </section>
-        ) : jobs ? (
+        {jobs ? (
           <Scans {...common} />
         ) : (
           <>
@@ -293,21 +272,48 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
             )}
             <div className="filters">
               {[
-                ["language", "Wszystkie języki", lang, language],
-                ["kind", "Wszystkie rodzaje", kind, category],
-              ].map(([key, label, value, on]) => (
+                [
+                  "Kategorie",
+                  "Wszystkie kategorie",
+                  category,
+                  setCategory,
+                  categoriesOf(books),
+                ],
+                [
+                  "Serie",
+                  "Wszystkie serie",
+                  series,
+                  changeSeries,
+                  names.map((s) => s.name),
+                ],
+                [
+                  "Język",
+                  "Wszystkie języki",
+                  lang,
+                  language,
+                  options("language"),
+                ],
+                ["Rodzaj", "Wszystkie rodzaje", kind, setKind, options("kind")],
+              ].map(([label, first, value, on, values]) => (
                 <select
                   aria-label={label}
-                  key={key}
+                  key={label}
+                  className={value ? "applied" : ""}
                   value={value}
                   onChange={(e) => on(e.target.value)}
                 >
-                  <option value="">{label}</option>
-                  {[...new Set(books.map((b) => b[key]))]
-                    .filter(Boolean)
-                    .map((val) => (
-                      <option key={val}>{val}</option>
-                    ))}
+                  <option value="">{first}</option>
+                  {values.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                  {label === "Kategorie" && (
+                    <option value=",">Bez kategorii</option>
+                  )}
+                  {value && value !== "," && !values.includes(value) && (
+                    <option value={value}>{value}</option>
+                  )}
                 </select>
               ))}
               <label>
@@ -317,26 +323,13 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
                   value={sort}
                   onChange={(e) => order(e.target.value)}
                 >
-                  <option value="place">Według półki</option>
+                  {series && <option value="volume">Według tomu</option>}
                   <option value="title">Tytuł A–Z</option>
                   <option value="author">Autor A–Z</option>
                 </select>
               </label>
             </div>
-            <div className={current?.photo && !searching ? "split" : ""}>
-              {current?.photo && !searching && (
-                <aside>
-                  <Photo
-                    id={current.photo}
-                    books={results}
-                    focus={highlight}
-                    choose={open}
-                  />
-                  <p>Kliknij grzbiet lub wybierz pozycję z listy.</p>
-                </aside>
-              )}
-              <List books={results} choose={open} hover={hover} />
-            </div>
+            <List books={results} choose={open} browse={browse} />
           </>
         )}
         <small className="source">
@@ -350,19 +343,19 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
           </a>{" "}
           · AGPL-3.0-or-later
         </small>
-      </main>
-      {popup &&
-        (popup.type === "details" ? (
-          selected ? (
-            <Details key={selected.id} {...common} />
+        {popup &&
+          (popup.type === "details" ? (
+            selected ? (
+              <Details key={selected.id} {...common} />
+            ) : (
+              <div role="alert">
+                Brak pozycji <button onClick={close}>Zamknij</button>
+              </div>
+            )
           ) : (
-            <div role="alert">
-              Brak pozycji <button onClick={close}>Zamknij</button>
-            </div>
-          )
-        ) : (
-          <Editor key={popup.type} {...common} />
-        ))}
+            <Editor key={popup.type} {...common} />
+          ))}
+      </main>
     </>
   );
 }

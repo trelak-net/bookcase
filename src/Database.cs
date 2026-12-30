@@ -23,21 +23,52 @@ sealed class Database : IDisposable
     {
         using var schema = new StreamReader(typeof(Database).Assembly.GetManifestResourceStream("Bookcase.src.schema.sql")!);
         var sql = schema.ReadToEnd();
-        Run(sql);
-        // A stale review tab must never refer to a later upload after a cancellation.
-        Write(() =>
+        Run("PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL;");
+        if (Rows("SELECT 1 FROM pragma_table_info('copies') WHERE name='shelf'").Count > 0)
         {
-            var definition = (string)One("SELECT sql FROM sqlite_schema WHERE type='table' AND name='scans'")["sql"]!;
-            if (definition.Contains("AUTOINCREMENT", StringComparison.OrdinalIgnoreCase)) return 0;
-            Run("ALTER TABLE scans RENAME TO scans_before_autoincrement");
-            Run(sql);
-            Run("""
-                INSERT INTO scans(id,shelf,photo,mode,state,lease,expires,result,created,attempts)
-                SELECT id,shelf,photo,mode,state,lease,expires,result,created,attempts
-                FROM scans_before_autoincrement
-                """);
-            return Run("DROP TABLE scans_before_autoincrement");
-        });
+            // Keep publication, copy and loan IDs. Rebuild dependent tables together.
+            Write(() =>
+            {
+                Run("""
+                    ALTER TABLE loans RENAME TO old_loans;
+                    DROP INDEX IF EXISTS open_loan;
+                    ALTER TABLE copies RENAME TO old_copies;
+                    ALTER TABLE scans RENAME TO old_scans;
+                    ALTER TABLE titles ADD COLUMN categories TEXT NOT NULL DEFAULT '[]' CHECK(json_type(categories)='array');
+                    ALTER TABLE titles ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE titles ADD COLUMN summary_url TEXT NOT NULL DEFAULT '';
+                    """);
+                Run(sql);
+                Run("""
+                    INSERT INTO copies(id,publication,source,external_id,identifier,revision)
+                      SELECT id,publication,source,external_id,identifier,revision+1 FROM old_copies;
+                    INSERT INTO loans SELECT id,copy,person,direction,started,due,returned FROM old_loans;
+                    INSERT INTO scans(id,mode,state,result,created)
+                      SELECT id,CASE mode WHEN 'book' THEN 'book' ELSE 'group' END,
+                        CASE state WHEN 'review' THEN 'review' ELSE 'failed' END,
+                        CASE WHEN state='review' THEN (
+                          SELECT json_group_array(json_object(
+                            'title',item.value->>'title','author',item.value->>'author',
+                            'language',item.value->>'language','kind',item.value->>'kind',
+                            'identifier',item.value->>'identifier')) FROM json_each(old_scans.result) item
+                        ) END,created FROM old_scans WHERE state NOT IN ('done','cancelled');
+                    UPDATE sqlite_sequence SET seq=max(seq,coalesce(
+                      (SELECT seq FROM sqlite_sequence WHERE name='old_scans'),0)) WHERE name='scans';
+                    DROP TABLE old_loans;
+                    DROP TABLE old_copies;
+                    DROP TABLE old_scans;
+                    DROP TABLE shelves;
+                    DROP TABLE photos;
+                    """);
+                if (Rows("PRAGMA foreign_key_check").Count > 0)
+                    throw new InvalidOperationException("Catalog migration failed validation.");
+                return 0;
+            });
+            Run("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+        else Run(sql);
+        // Uploads exist only in the server process. Review data survives restarts.
+        Run("UPDATE scans SET state='failed',lease=NULL,expires=NULL WHERE state IN ('working','waiting')");
     }
 
     public T Write<T>(Func<T> action)

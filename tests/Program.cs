@@ -45,19 +45,21 @@ try
     Check((await client.GetStringAsync("/")).Contains("Bookcase"), "Web assets");
     Check((await client.GetStringAsync("/favicon.svg")).Contains("<svg"), "SVG favicon");
     Check((await client.GetByteArrayAsync("/favicon.ico")).Length > 0, "ICO fallback");
-    await Send("/api/shelves", new { name = "Test" }, 403, ui: false);
+    await Send("/api/books", new { title = "Test" }, 403, ui: false);
     client.DefaultRequestHeaders.Add("Origin", "https://invalid.example");
     await Send("/api/catalog", status: 403);
     client.DefaultRequestHeaders.Remove("Origin");
-    await Send("/api/shelves", new { name = "Półka Łódź" });
-    await Send("/api/shelves", new { name = "Półka Łódź" }, 409);
-    await Send("/api/shelves", new { name = "Gabinet" });
-    await Send("/api/books", new { shelf = 1, title = "T", kind = "Album", identifier = "12345678" }, 400);
-    await Send("/api/books", new { shelf = 1, title = "Żółw", kind = "Album", identifier = "978-0-306-40615-7" });
-    await Send("/api/books", new { shelf = 1, publication = 1 });
+    await Send("/api/books", new { title = "Test", kind = "Album", series = new[] { new { name = "Test", volume = 5, total = 4 } } }, 400);
+    await Send("/api/books", new { title = "Test", kind = "Album", series = new[] { new { name = "ABC" }, new { name = "abc" } } }, 400);
+    await Send("/api/books", new { title = "Test", kind = "Album", summary = "Test", summaryUrl = "javascript:alert()" }, 400);
+    await Send("/api/books", new { title = "T", kind = "Album", identifier = "12345678" }, 400);
+    await Send("/api/books", new { title = "Żółw", kind = "Album", identifier = "978-0-306-40615-7", categories = new[] { "Przyroda", "Przyroda", "Atlas" }, summary = "Opis", summaryUrl = "https://example.org/book", series = new object[] { new { name = "Fauna", volume = 3, total = 4 }, new { name = "Zoologia" } } });
+    await Send("/api/books", new { publication = 1 });
     var initial = await Send("/api/catalog");
     Check(initial.GetProperty("books").GetArrayLength() == 2, "Copy insert");
-    var edit = new { title = "Żółw", author = "Jan", kind = "Album", shelf = 2, revision = 1, identifier = "0378-5955" };
+    var duplicate = initial.GetProperty("books")[1];
+    Check(duplicate.GetProperty("series").GetArrayLength() == 2 && duplicate.GetProperty("categories").GetArrayLength() == 2 && duplicate.GetProperty("summary").GetString() == "Opis", "Shared publication metadata");
+    var edit = new { title = "Żółw", author = "Jan", kind = "Album", revision = 1, identifier = "0378-5955" };
     await Send("/api/books/1", edit, method: "PUT");
     await Send("/api/books/1", edit, 409, method: "PUT");
     await Send("/api/books/1/loans", new { person = "Private Person", direction = "out", due = "2027-01-02" });
@@ -73,10 +75,10 @@ try
     await Send("/mcp", new { jsonrpc = "2.0", id = 1, method = "initialize", @params = new { protocolVersion = "2025-11-25" } }, token: mcpToken);
     await Send("/mcp", new { jsonrpc = "2.0", method = "notifications/initialized" }, 202, mcpToken);
     Check((await Send("/mcp", query, token: mcpToken)).GetProperty("result").GetProperty("tools").GetArrayLength() == 2, "Tools");
-    var search = await Send("/mcp", new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = "search", arguments = new { query = "zolw gabinet" } } }, token: mcpToken);
+    var search = await Send("/mcp", new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = "search", arguments = new { query = "zolw przyroda fauna 03785955" } } }, token: mcpToken);
     Check(search.GetProperty("result").GetProperty("structuredContent").GetProperty("results").GetArrayLength() == 1, "Folded search");
     var item = await Send("/mcp", new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name = "fetch", arguments = new { id = "1" } } }, token: mcpToken);
-    Check(!item.ToString().Contains("Private Person") && item.ToString().Contains("Gabinet"), "Private MCP view");
+    Check(!item.ToString().Contains("Private Person") && item.ToString().Contains("Fauna"), "Private MCP view");
     Check(item.GetProperty("result").GetProperty("structuredContent").GetProperty("url").GetString() == "https://books.example.org/#book/1", "MCP copy link");
     await Send("/api/books/1/return", new { loan = 1 });
     await Send("/api/books/1/return", new { loan = 1 }, 409);
@@ -85,29 +87,30 @@ try
     Check((await Send("/api/catalog")).GetProperty("books")[0].GetProperty("archived").GetInt32() == 1, "Inbound return");
     var jpeg = new byte[128];
     jpeg[0] = jpeg[2] = jpeg[^2] = 255; jpeg[1] = 216; jpeg[^1] = 217;
-    await Send("/api/scans/1/book", new byte[5], 400);
-    await Send("/api/scans/1/shelf", jpeg);
+    await Send("/api/scans/book", new byte[5], 400);
+    await Send("/api/scans/group", jpeg);
     var task = await Send("/worker/claim", new { }, token: scanToken);
     await Send("/worker/claim", new { }, 204, scanToken);
+    Check(task.GetProperty("jpeg").GetBytesFromBase64().SequenceEqual(jpeg), "One-time photo transfer");
     var lease = task.GetProperty("lease").GetString();
     var rows = new[] { new { title = "A", kind = "Album", box = new[] { 12, 10, 9, 65 } }, new { title = "B", kind = "Album", box = new[] { 23, 10, 9, 65 } } };
     await Send("/worker/1", new { lease = "old", items = rows }, 409, scanToken);
     await Send("/worker/1", new { lease, items = rows }, token: scanToken);
+    Check(!(await Send("/api/catalog")).ToString().Contains("box"), "Discard location data");
     Check((await Send("/api/catalog")).GetProperty("books").GetArrayLength() == 2, "No automatic changes");
     await Send("/api/scans/1/accept", new { items = new object[] { rows[0], new { title = "", kind = "Książka" } } }, 400);
     await Send("/api/scans/1/accept", new { items = rows });
-    await Send("/api/scans/1/accept", new { items = rows }, 409);
+    await Send("/api/scans/1/accept", new { items = rows }, 404);
     var catalog = await Send("/api/catalog");
-    Check(catalog.GetProperty("books").GetArrayLength() == 4, "Atomic import");
-    Check(catalog.GetProperty("books")[2].GetProperty("box").GetString() == "[12,10,9,65]", "Position");
-    Check((await client.GetByteArrayAsync("/api/photos/1")).SequenceEqual(jpeg), "Photo");
-    await Send("/api/scans/1/book", jpeg);
+    Check(catalog.GetProperty("books").GetArrayLength() == 4 && catalog.GetProperty("scans").GetArrayLength() == 0, "Atomic import and cleanup");
+    await Send("/api/photos/1", status: 404);
+    await Send("/api/scans/book", jpeg);
     var second = await Send("/worker/claim", new { }, token: scanToken);
     await Send("/worker/2", new { lease = second.GetProperty("lease"), failed = true }, token: scanToken);
-    await Send("/api/scans/2/retry", new { });
+    await Send("/worker/claim", new { }, 204, scanToken);
     await Send("/api/scans/2", method: "DELETE");
     await Send("/api/photos/2", status: 404);
-    var replacement = await Send("/api/scans/1/book", jpeg);
+    var replacement = await Send("/api/scans/book", jpeg);
     Check(replacement.GetProperty("id").GetInt64() > 2, "Prevent reuse of a cancelled scan ID");
     await Send("/api/scans/2", status: 404, method: "DELETE");
     await Send("/api/scans/2/accept", new { items = rows }, 404);
@@ -119,25 +122,56 @@ try
     await Send("/worker/claim", new { }, 404, scanToken);
     await app.StopAsync();
 
-    // Reopen a queue created by the original schema, including the pending upload.
-    using (var old = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "books.db")}"))
-    {
-        old.Open();
-        using var cmd = old.CreateCommand();
-        cmd.CommandText = """
-            ALTER TABLE scans RENAME TO saved_scans;
-            CREATE TABLE scans AS SELECT * FROM saved_scans;
-            DROP TABLE saved_scans;
-            """;
-        cmd.ExecuteNonQuery();
-    }
     using var upgraded = Bookcase.Build([], b => b.WebHost.UseTestServer());
     await upgraded.StartAsync();
     using var upgradedClient = upgraded.GetTestClient();
     var after = await upgradedClient.GetFromJsonAsync<JsonElement>("/api/catalog");
-    Check(after.GetProperty("scans").GetRawText() == pending.GetRawText(), "Preserve pending scans during upgrade");
+    Check(after.GetProperty("scans")[0].GetProperty("state").GetString() == "failed", "Discard pending uploads on restart");
     Check(after.GetProperty("books").GetArrayLength() == 4, "Preserve catalog during upgrade");
     await upgraded.StopAsync();
+
+    // Simulate an existing catalog with a loan and two photo jobs.
+    var legacyRoot = Directory.CreateDirectory(Path.Combine(root, "legacy")).FullName;
+    var legacyPath = Path.Combine(legacyRoot, "books.db");
+    Environment.SetEnvironmentVariable("BOOKCASE_DATA", legacyRoot);
+    using var legacy = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={legacyPath}");
+    legacy.Open();
+    using var cmd = legacy.CreateCommand();
+    cmd.CommandText = """
+        CREATE TABLE photos(id INTEGER PRIMARY KEY, jpeg BLOB);
+        CREATE TABLE shelves(id INTEGER PRIMARY KEY, photo INTEGER REFERENCES photos);
+        CREATE TABLE titles(id INTEGER PRIMARY KEY, title TEXT, author TEXT, language TEXT, kind TEXT,
+          publisher TEXT, subtitle TEXT, notes TEXT, candidates TEXT, evidence TEXT);
+        CREATE TABLE copies(id INTEGER PRIMARY KEY, publication INTEGER REFERENCES titles,
+          shelf INTEGER REFERENCES shelves, position TEXT, source TEXT, external_id TEXT,
+          identifier TEXT, photo INTEGER REFERENCES photos, box TEXT, revision INTEGER);
+        CREATE TABLE loans(id INTEGER PRIMARY KEY, copy INTEGER REFERENCES copies, person TEXT,
+          direction TEXT, started TEXT, due TEXT, returned TEXT);
+        CREATE UNIQUE INDEX open_loan ON loans(copy) WHERE returned IS NULL;
+        CREATE TABLE scans(id INTEGER PRIMARY KEY AUTOINCREMENT, shelf INTEGER REFERENCES shelves,
+          photo INTEGER REFERENCES photos, mode TEXT, state TEXT, result TEXT, created TEXT);
+        INSERT INTO photos VALUES(1,x'012345');
+        INSERT INTO shelves VALUES(1,1);
+        INSERT INTO titles VALUES(7,'Title','A','PL','Book','','','','','');
+        INSERT INTO copies VALUES(9,7,1,'Left','manual',NULL,'0378-5955',1,'[]',3);
+        INSERT INTO loans VALUES(1,9,'Reader','out','2026-01-01',NULL,NULL);
+        INSERT INTO scans VALUES(12,1,1,'shelf','review','[{"title":"Test","position":"Left","box":[1,2,3,4]}]','2026-01-01');
+        INSERT INTO scans VALUES(15,1,1,'book','done',NULL,'2026-01-01');
+        """;
+    cmd.ExecuteNonQuery();
+    using var migrated = Bookcase.Build([], b => b.WebHost.UseTestServer());
+    await migrated.StartAsync();
+    using var migratedClient = migrated.GetTestClient();
+    var migratedData = await migratedClient.GetFromJsonAsync<JsonElement>("/api/catalog");
+    var copy = migratedData.GetProperty("books")[0];
+    Check(copy.GetProperty("id").GetInt64() == 9 && copy.GetProperty("person").GetString() == "Reader" && copy.GetProperty("identifier").GetString() == "0378-5955", "Migrate copies and loans");
+    var review = migratedData.GetProperty("scans");
+    Check(review.GetArrayLength() == 1 && review[0].GetProperty("mode").GetString() == "group" && review.ToString().Contains("Test") && !review.ToString().Contains("Left"), "Migrate only review text");
+    cmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name IN ('shelves','photos','old_scans','old_copies')";
+    Check((long)cmd.ExecuteScalar()! == 0, "Remove legacy storage");
+    cmd.CommandText = "SELECT seq FROM sqlite_sequence WHERE name='scans'";
+    Check((long)cmd.ExecuteScalar()! == 15, "Keep the scan sequence");
+    await migrated.StopAsync();
     Console.WriteLine($"{checks} checks passed");
 }
 finally { Directory.Delete(root, true); }

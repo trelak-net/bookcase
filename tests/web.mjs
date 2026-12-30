@@ -10,33 +10,41 @@ const example = {
   title: "Tytuł próbny",
   language: "PL",
   kind: "Książka",
-  shelf: 1,
-  location: "Półka Łódź",
+  categories: ["Historia sztuki"],
+  series: [{ name: "Miasta", volume: 3, total: 4 }, { name: "Atlas" }],
+  summary: "Łódź",
+  summaryUrl: "https://example.org/test",
   author: "Jan Ćwik",
   candidates: "9780306406157",
-  photo: 1,
-  box: "[10,12,16,50]",
 };
 assert.equal(filterBooks([example], "tytul cwik lodz").length, 1);
 assert.equal(filterBooks([example], "978-0-306-40615-7").length, 1);
 assert.equal(filterBooks([example], "wydanie").length, 0);
 const db = {
   books: [example],
-  shelves: [{ id: 1, name: example.location, photo: 1 }],
+
   scans: [],
   scanner: true,
 };
 const render = (type, props) =>
   renderToStaticMarkup(React.createElement(type, props));
-assert.match(render(App, { initial: db }), /Półka Łódź/);
-assert.match(render(Details, { book: example, db }), /left:10%/);
-for (const type of ["loan", "edit", "add", "scan", "copy", "review", "shelf"]) {
+assert.match(render(App, { initial: db }), /Miasta · 3\/4/);
+assert.match(render(Details, { book: example, db }), /Źródło opisu/);
+assert.equal(filterBooks([example], "", { category: "Historia" }).length, 0);
+assert.equal(
+  filterBooks([example], "miasta", {
+    category: "Historia sztuki",
+    series: "Atlas",
+  }).length,
+  1,
+);
+for (const type of ["loan", "edit", "add", "scan", "copy", "review"]) {
   const popup = {
     type,
-    shelf: 1,
+
     scan:
       type === "review"
-        ? { photo: 1, result: JSON.stringify([example]) }
+        ? { mode: "group", result: JSON.stringify([example]) }
         : undefined,
   };
   const markup = render(Editor, { popup, db, book: example });
@@ -53,24 +61,20 @@ if (process.argv[2]) {
     html.split("globalThis.bookcaseSnapshot=")[1].split(";</script>")[0],
   );
   const grid = render(App, { initial: snapshot });
-  assert.equal(grid.split('class="shelf"').length - 1, snapshot.shelves.length);
+  assert.ok(!snapshot.photos && !snapshot.shelves);
+  assert.equal(
+    grid.split('class="book"').length - 1,
+    snapshot.books.filter((b) => !b.archived).length,
+  );
   for (const book of snapshot.books) {
-    assert.ok(snapshot.photos[book.photo] || !book.photo);
     assert.ok(
       filterBooks(snapshot.books, book.title).some((r) => r.id === book.id),
     );
-    if (book.box) {
-      const [x, y, w, h] = JSON.parse(book.box);
-      assert.ok(
-        x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 100 && y + h <= 100,
-      );
-    }
     render(Details, { book, db: snapshot });
   }
   console.log(
     "Snapshot",
-    snapshot.shelves.length,
-    "shelves,",
+
     snapshot.books.length,
     "entries",
   );

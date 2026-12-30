@@ -1,11 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 const icons = {
   books: "M3 4h4v16H3z M9 4h4v16H9z M15 5l3-1 4 15-3 1z M4 8h2 M10 15h2",
-  grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
-  list: "M4 5h.1 M4 12h.1 M4 19h.1 M9 5h12 M9 12h12 M9 19h12",
   search: "M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0",
   add: "M12 5v14 M5 12h14",
-  back: "M20 12H4 M11 5l-7 7 7 7",
   right: "M9 5l7 7-7 7",
   swap: "M3 7h17l-4-4 M21 17H4l4 4",
   close: "M6 6l12 12M6 18L18 6",
@@ -14,7 +11,6 @@ const icons = {
   open: "M13 4h7v7 M20 4l-10 10 M9 5H4v15h15v-5",
   check: "M4 12l5 5L20 6",
   sort: "M5 5h14 M5 12h10 M5 19h5",
-  pin: "M12 21S5 14 5 9a7 7 0 1 1 14 0c0 5-7 12-7 12 M14 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
 };
 export function Icon({ name, size = 18 }) {
   return (
@@ -34,9 +30,19 @@ export function Icon({ name, size = 18 }) {
   );
 }
 export const offline = !!globalThis.bookcaseSnapshot;
-export const photo = (id, small = false) =>
-  globalThis.bookcaseSnapshot?.photos[id] ||
-  "/api/photos/" + id + (small ? "?small=true" : "");
+export function categoriesOf(books) {
+  const names = new Map();
+  for (const name of books.flatMap((b) => b.categories || []))
+    names.set(name.toLocaleLowerCase("pl"), name);
+  return [...names.values()].sort((a, b) => a.localeCompare(b, "pl"));
+}
+export function seriesOf(books) {
+  return [
+    ...new Map(
+      books.flatMap((b) => b.series || []).map((s) => [s.name, s]),
+    ).values(),
+  ].sort((a, b) => a.name.localeCompare(b.name, "pl"));
+}
 export function fold(s) {
   return String(s ?? "")
     .toLowerCase()
@@ -44,17 +50,33 @@ export function fold(s) {
     .normalize("NFD")
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
-export function filterBooks(books, q) {
+export function filterBooks(books, q, { category, series, lang, kind } = {}) {
   const tokens = q.trim().split(/\s+/).map(fold).filter(Boolean);
   return books.filter((b) => {
+    const categories = b.categories || [],
+      cycles = b.series || [];
+    if ((lang && lang !== b.language) || (kind && kind !== b.kind))
+      return false;
+    if (
+      category === ","
+        ? categories.length
+        : category &&
+          !categories.some(
+            (c) =>
+              c.toLocaleLowerCase("pl") === category.toLocaleLowerCase("pl"),
+          )
+    )
+      return false;
+    if (series && !cycles.some((c) => c.name === series)) return false;
     const key = fold(
       [
         b.title,
         b.author,
         b.subtitle,
         b.publisher,
-        b.location,
-        b.description,
+        ...categories,
+        ...cycles.map((c) => c.name),
+        b.summary,
         b.notes,
         b.identifier,
         b.candidates,
@@ -97,7 +119,7 @@ export function status(b) {
       ? "U: " + b.person
       : b.direction === "in"
         ? "Od: " + b.person
-        : "Na półce";
+        : "W bibliotece";
 }
 export function Badge({ book: b }) {
   return (
@@ -108,56 +130,6 @@ export function Badge({ book: b }) {
     >
       {status(b)}
     </span>
-  );
-}
-export function Photo({ id, books = [], focus, choose }) {
-  if (!id) return null;
-  function zoom(e) {
-    if (!offline) return;
-    e.preventDefault();
-    const data = atob(photo(id).split(",")[1]);
-    const bytes = Uint8Array.from(data, (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
-    window.open(url, "_blank", "noopener,noreferrer");
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  }
-  return (
-    <div className="photo">
-      <img alt="Zdjęcie z biblioteki" src={photo(id)} />
-      {books
-        .filter((b) => b.photo === id && b.box && !b.archived)
-        .map((b) => {
-          const [x, y, w, h] = JSON.parse(b.box);
-          const style = {
-            left: x + "%",
-            top: y + "%",
-            width: w + "%",
-            height: h + "%",
-          };
-          return choose ? (
-            <button
-              key={b.id}
-              className={"box " + (focus === b.id ? "selected" : "")}
-              style={style}
-              onClick={() => choose(b)}
-              title={b.title}
-              aria-label={b.title}
-            />
-          ) : (
-            <span key={b.id} style={style} className="box selected" />
-          );
-        })}
-      <a
-        className="zoom"
-        onClick={zoom}
-        href={photo(id)}
-        target="_blank"
-        rel="noreferrer"
-        aria-label="Powiększ zdjęcie"
-      >
-        <Icon name="open" />
-      </a>
-    </div>
   );
 }
 export function Dialog({ title, close, children }) {
@@ -191,19 +163,42 @@ export function Dialog({ title, close, children }) {
     </dialog>
   );
 }
-export function List({ books, choose, hover }) {
+export function Labels({ book, browse }) {
+  return (
+    <div className="labels">
+      {book.series?.map((s) => (
+        <button
+          type="button"
+          className="cycle"
+          key={s.name}
+          onClick={() => browse("series", s.name)}
+        >
+          {s.name}
+          {s.volume
+            ? " · " + s.volume + (s.total ? "/" + s.total : "")
+            : s.total
+              ? " · liczba tomów: " + s.total
+              : ""}
+        </button>
+      ))}
+      {book.categories?.map((c) => (
+        <button
+          type="button"
+          className="topic"
+          key={c}
+          onClick={() => browse("category", c)}
+        >
+          {c}
+        </button>
+      ))}
+    </div>
+  );
+}
+export function List({ books, choose, browse }) {
   return books.length ? (
     <div className="list">
       {books.map((b) => (
-        <button
-          key={b.id}
-          className="book"
-          onClick={() => choose(b)}
-          onMouseEnter={() => hover?.(b.id)}
-          onMouseLeave={() => hover?.(0)}
-          onFocus={() => hover?.(b.id)}
-          onBlur={() => hover?.(0)}
-        >
+        <article key={b.id} className="book">
           <span
             className="spine"
             style={{
@@ -219,18 +214,17 @@ export function List({ books, choose, hover }) {
           >
             <Icon name="books" size={20} />
           </span>
-          <span className="booktitle">
-            <strong>{b.title}</strong>
+          <div className="booktitle">
+            <button className="open-book" onClick={() => choose(b)}>
+              {b.title}
+            </button>
             <small>{b.author || b.subtitle || b.kind}</small>
-          </span>
-          <span className="where">
-            {b.location}
-            <small>{b.position}</small>
-          </span>
+          </div>
+          <Labels book={b} browse={browse} />
           <span className="lang">{b.language}</span>
           <Badge book={b} />
           <Icon name="right" size={15} />
-        </button>
+        </article>
       ))}
     </div>
   ) : (

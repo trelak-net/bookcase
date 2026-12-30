@@ -41,8 +41,8 @@ static class Mcp
                     return Reply(new
                     {
                         tools = new[]{
-                    Tool("search","Find copies by title, author, shelf or identifier. Use an empty query for all copies.","query"),
-                    Tool("fetch","Get the publication details and location of one copy by its ID.","id")}
+                    Tool("search","Find copies by title, author, category, series or identifier. Use an empty query for all copies.","query"),
+                    Tool("fetch","Get the publication details and loan status of one copy by its ID.","id")}
                     });
                 case "tools/call":
                     if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("arguments", out var input)) return Error(-32602, "Missing arguments");
@@ -61,23 +61,25 @@ static class Mcp
         if (name == "search")
         {
             var tokens = input.Text("query", 300).Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Fields.Fold);
-            var results = db.Rows(Catalog.View + " ORDER BY c.id").Where(r =>
+            var results = Catalog.Books(db).Where(r =>
             {
-                var s = Fields.Fold($"{r["title"]} {r["author"]} {r["subtitle"]} {r["identifier"]} {r["candidates"]} {r["location"]} {r["description"]} {r["kind"]}");
+                var series = string.Join(' ', ((JsonElement)r["series"]!).EnumerateArray().Select(entry => entry.Text("name")));
+                var categories = string.Join(' ', (string[])r["categories"]!);
+                var s = Fields.Fold($"{r["title"]} {r["author"]} {r["subtitle"]} {r["identifier"]} {r["candidates"]} {categories} {series} {r["summary"]} {r["kind"]}");
                 return tokens.All(s.Contains);
             }).Select(r => new { id = r["id"]!.ToString(), title = $"{r["title"]} — {r["author"]}", url = Url(r) });
             return new { results };
         }
         if (name != "fetch" || !long.TryParse(input.Text("id"), out var copy)) throw new Invalid("Invalid tool or ID");
         var book = db.One(Catalog.View + " WHERE c.id=@p0", copy);
-        string status = book["direction"] switch { "out" => "Wypożyczona", "in" => "Pożyczona od kogoś", _ when (long)book["archived"]! == 1 => "Oddana właścicielowi", _ => "Na półce" };
+        string status = book["direction"] switch { "out" => "Wypożyczona", "in" => "Pożyczona od kogoś", _ when (long)book["archived"]! == 1 => "Oddana właścicielowi", _ => "W bibliotece" };
         return new
         {
             id = copy.ToString(),
             title = book["title"],
             url = Url(book),
-            text = $"{book["title"]} {book["subtitle"]} — {book["author"]}, {book["publisher"]}, {book["language"]}. {status}. Półka macierzysta: {book["location"]}, {book["position"]}.",
-            metadata = new { identifier = book["identifier"], unconfirmedCandidates = book["candidates"], status, shelf = book["location"], position = book["position"] }
+            text = $"{book["title"]} {book["subtitle"]} — {book["author"]}, {book["publisher"]}, {book["language"]}. {status}. {book["summary"]}",
+            metadata = new { identifier = book["identifier"], unconfirmedCandidates = book["candidates"], status, categories = Catalog.Categories(book), series = JsonSerializer.Deserialize<JsonElement>((string)book["series"]!), summaryUrl = book["summaryUrl"] }
         };
     }
 }

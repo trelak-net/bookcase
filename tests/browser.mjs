@@ -10,13 +10,32 @@ try {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(pathToFileURL(process.argv[2]).href);
-    await page.locator(".shelf").first().click();
-    const book = page.locator(".book").first();
+    await page.getByRole("heading", { name: "Katalog" }).waitFor();
+    for (const [selector, label] of [
+      [".cycle", "Serie"],
+      [".topic", "Kategorie"],
+    ]) {
+      const filter = page.locator(selector).first();
+      if (!(await filter.count())) continue;
+      await filter.click();
+      const chosen = await page.getByLabel(label, { exact: true }).inputValue();
+      assert.ok(chosen);
+      const rows = await page.locator(".book").all();
+      assert.ok(rows.length);
+      for (const row of rows)
+        assert.ok(
+          (await row.locator(selector).allTextContents()).some(
+            (t) => t === chosen || t.startsWith(chosen + " · "),
+          ),
+        );
+      await page.getByText("Wyczyść filtry").click();
+    }
+    const book = page.locator(".open-book").first();
     await book.click();
     const title = await page.locator("dialog h2").innerText();
     await page.getByLabel("Zamknij").click();
     await page.locator(".search input").fill(title);
-    await page.locator(".book").first().click();
+    await page.locator(".open-book").first().click();
     assert.equal(await page.locator("dialog h2").innerText(), title);
     assert.ok(
       await page.evaluate(

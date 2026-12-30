@@ -4,9 +4,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
 import { App } from "../web/main.jsx";
 import { Details, Editor } from "../web/forms.jsx";
-import { filterBooks } from "../web/ui.jsx";
+import { filterBooks, status } from "../web/ui.jsx";
 const example = {
   id: 1,
+  publication: 1,
+  photoLocation: "Pokój zielony",
   title: "Tytuł próbny",
   language: "PL",
   kind: "Książka",
@@ -20,6 +22,13 @@ const example = {
 assert.equal(filterBooks([example], "tytul cwik lodz").length, 1);
 assert.equal(filterBooks([example], "978-0-306-40615-7").length, 1);
 assert.equal(filterBooks([example], "wydanie").length, 0);
+assert.equal(status(example), "Pokój zielony");
+assert.equal(status({ ...example, direction: "out", person: "X" }), "U: X");
+assert.equal(
+  filterBooks([example], "pokoj", { photoLocation: "Pokój zielony" }).length,
+  1,
+);
+assert.equal(filterBooks([example], "", { photoLocation: "Pokój" }).length, 0);
 const db = {
   books: [example],
 
@@ -30,6 +39,22 @@ const render = (type, props) =>
   renderToStaticMarkup(React.createElement(type, props));
 assert.match(render(App, { initial: db }), /Miasta · 3\/4/);
 assert.match(render(Details, { book: example, db }), /Źródło opisu/);
+const copies = {
+  ...db,
+  books: [example, { ...example, id: 2, photoLocation: "Nowe miejsce" }],
+};
+assert.match(render(Details, { book: example, db: copies }), /Nowe miejsce/);
+assert.match(
+  render(App, { initial: copies }),
+  /Tylko tytuły z kilkoma egzemplarzami/,
+);
+assert.doesNotMatch(
+  render(Details, {
+    book: example,
+    db: { ...db, books: [example, { ...example, id: 2, author: "Inny" }] },
+  }),
+  /Inne egzemplarze/,
+);
 assert.equal(filterBooks([example], "", { category: "Historia" }).length, 0);
 assert.equal(
   filterBooks([example], "miasta", {
@@ -49,7 +74,11 @@ for (const type of ["loan", "edit", "add", "scan", "copy", "review"]) {
   };
   const markup = render(Editor, { popup, db, book: example });
   assert.ok(markup.includes("<dialog"));
-  if (type === "review") assert.match(markup, /możliwy duplikat/);
+  if (type !== "loan") assert.match(markup, /Miejsce zrobienia zdjęcia/);
+  if (type === "review") {
+    assert.match(markup, /możliwy duplikat/);
+    assert.match(markup, /Kolejny egzemplarz/);
+  }
 }
 if (process.argv[2]) {
   const html = fs.readFileSync(process.argv[2], "utf-8");

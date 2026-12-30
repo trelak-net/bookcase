@@ -4,7 +4,7 @@ using Row = System.Collections.Generic.Dictionary<string, object?>;
 static class Catalog
 {
     internal const string View = """
-        SELECT c.id,c.publication,c.identifier,c.source,c.revision,
+        SELECT c.id,c.publication,c.identifier,c.source,c.revision,coalesce(pl.name,'') AS photoLocation,
                t.title,t.author,t.publisher,t.kind,t.language,t.candidates,t.evidence,t.notes,t.subtitle,
                t.categories,t.summary,t.summary_url AS summaryUrl,l.person,l.direction,l.started,l.due,
                (SELECT json_group_array(json_object('name',s.name,'volume',ts.volume,'total',s.total))
@@ -12,6 +12,7 @@ static class Catalog
                coalesce((SELECT direction='in' AND returned IS NOT NULL FROM loans
                          WHERE copy=c.id ORDER BY id DESC LIMIT 1),0) AS archived
         FROM copies c JOIN titles t ON t.id=c.publication
+        LEFT JOIN photo_locations pl ON pl.id=c.photo_location
         LEFT JOIN loans l ON l.copy=c.id AND l.returned IS NULL
         """;
 
@@ -57,7 +58,7 @@ static class Catalog
         }
     }
 
-    internal static long Create(Database db, JsonElement b, string source = "manual")
+    internal static long Create(Database db, JsonElement b, string source, long? photoLocation)
     {
         long pub;
         if (b.ValueKind == JsonValueKind.Object && b.TryGetProperty("publication", out _))
@@ -74,8 +75,8 @@ static class Catalog
                 b.Text("publisher"), b.Text("subtitle", 500), b.Text("notes", 2000));
             SetDetails(db, pub, b);
         }
-        return db.Insert("INSERT INTO copies(publication,source,identifier) VALUES(@p0,@p1,@p2)",
-            pub, source, Fields.Identifier(b.Text("identifier", 32)));
+        return db.Insert("INSERT INTO copies(publication,source,identifier,photo_location) VALUES(@p0,@p1,@p2,@p3)",
+            pub, source, Fields.Identifier(b.Text("identifier", 32)), photoLocation);
     }
     static void Edit(Database db, long id, JsonElement b)
     {
@@ -89,6 +90,8 @@ static class Catalog
             b.Text("kind", 50, true), b.Text("subtitle", 500), b.Text("notes", 2000), pub);
         SetDetails(db, pub, b);
         db.Run("UPDATE copies SET revision=revision+1 WHERE publication=@p0", pub);
+        if (b.TryGetProperty("photoLocation", out _))
+            db.Run("UPDATE copies SET photo_location=@p1 WHERE id=@p0", id, PhotoLocations.Resolve(db, b.Text("photoLocation", 100)));
         db.Run("UPDATE copies SET identifier=@p1 WHERE id=@p0", id, Fields.Identifier(b.Text("identifier", 32)));
     }
     public static void Map(WebApplication app)
@@ -96,10 +99,14 @@ static class Catalog
         app.MapGet("/api/catalog", (Database db) => new
         {
             books = Books(db),
-            scans = db.Rows("SELECT id,mode,state,created,result FROM scans ORDER BY id DESC"),
+            photoLocations = db.Rows("SELECT name FROM photo_locations").Select(r => (string)r["name"]!),
+            scans = db.Rows("""
+                SELECT s.id,s.mode,s.state,s.created,s.result,coalesce(pl.name,'') AS photoLocation
+                FROM scans s LEFT JOIN photo_locations pl ON pl.id=s.photo_location ORDER BY s.id DESC
+                """),
             scanner = Access.Enabled("SCAN_TOKEN")
         });
-        app.MapPost("/api/books", (Database db, JsonElement b) => new { id = db.Write(() => Create(db, b)) });
+        app.MapPost("/api/books", (Database db, JsonElement b) => new { id = db.Write(() => Create(db, b, "manual", PhotoLocations.Resolve(db, b.Text("photoLocation", 100)))) });
         app.MapPut("/api/books/{id:long}", (Database db, long id, JsonElement b) => db.Write(() =>
         {
             Edit(db, id, b); return Results.Ok();

@@ -8,6 +8,7 @@ import {
   filterBooks,
   categoriesOf,
   seriesOf,
+  titleKey,
 } from "./ui";
 import { Editor, Details, Scans } from "./forms";
 import "./style.css";
@@ -20,6 +21,8 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
     [lang, language] = useState(""),
     [kind, setKind] = useState(""),
     [category, setCategory] = useState(""),
+    [photoLocation, setPhotoLocation] = useState(""),
+    [multiple, setMultiple] = useState(false),
     [series, setSeries] = useState(""),
     [sort, order] = useState("title"),
     [loans, tab] = useState("active"),
@@ -46,6 +49,8 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
     language("");
     setKind("");
     setCategory("");
+    setPhotoLocation("");
+    setMultiple(false);
     changeSeries("");
   }
   function navigate(next) {
@@ -109,7 +114,17 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
             : b.direction === loans,
       )
     : active;
-  const results = filterBooks(pool, search, { category, series, lang, kind });
+  const counts = new Map();
+  for (const book of active) {
+    const key = titleKey(book);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const repeated = [...counts.values()].filter((n) => n > 1).length;
+  const results = filterBooks(
+    multiple ? pool.filter((b) => counts.get(titleKey(b)) > 1) : pool,
+    search,
+    { category, series, lang, kind, photoLocation },
+  );
   const byVolume = (b) =>
     b.series?.find((s) => s.name === series)?.volume ?? Infinity;
   results.sort(
@@ -143,7 +158,8 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
     book: selected,
     browse,
   };
-  const filtered = category || series || lang || kind || search;
+  const filtered =
+    multiple || photoLocation || category || series || lang || kind || search;
   const options = (key) =>
     [...new Set(books.map((b) => b[key]))]
       .filter(Boolean)
@@ -287,6 +303,13 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
                   names.map((s) => s.name),
                 ],
                 [
+                  "Filtr miejsca",
+                  "Wszystkie miejsca",
+                  photoLocation,
+                  setPhotoLocation,
+                  options("photoLocation"),
+                ],
+                [
                   "Język",
                   "Wszystkie języki",
                   lang,
@@ -329,6 +352,16 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
                 </select>
               </label>
             </div>
+            {!loanPage && (repeated > 0 || multiple) && (
+              <label className="multiple">
+                <input
+                  type="checkbox"
+                  checked={multiple}
+                  onChange={(e) => setMultiple(e.target.checked)}
+                />{" "}
+                Tylko tytuły z kilkoma egzemplarzami ({repeated})
+              </label>
+            )}
             <List books={results} choose={open} browse={browse} />
           </>
         )}

@@ -8,9 +8,13 @@ CREATE TABLE IF NOT EXISTS titles(
  categories TEXT NOT NULL DEFAULT '[]' CHECK(json_type(categories)='array'),
  summary TEXT NOT NULL DEFAULT '', summary_url TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS photo_locations(
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS copies(
  id INTEGER PRIMARY KEY, publication INTEGER NOT NULL REFERENCES titles,
  source TEXT NOT NULL, external_id TEXT, identifier TEXT NOT NULL DEFAULT '',
+ photo_location INTEGER REFERENCES photo_locations,
  revision INTEGER NOT NULL DEFAULT 1, UNIQUE(source,external_id)
 );
 CREATE TABLE IF NOT EXISTS loans(
@@ -21,6 +25,7 @@ CREATE TABLE IF NOT EXISTS loans(
 CREATE UNIQUE INDEX IF NOT EXISTS open_loan ON loans(copy) WHERE returned IS NULL;
 CREATE TABLE IF NOT EXISTS scans(
  id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL CHECK(mode IN ('book','group')),
+ photo_location INTEGER REFERENCES photo_locations,
  state TEXT NOT NULL, lease TEXT, expires INTEGER, result TEXT, created TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS imports(source TEXT PRIMARY KEY, added TEXT NOT NULL);

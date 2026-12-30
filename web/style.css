@@ -151,6 +151,7 @@ a {
   font-size: 12px;
   color: #216249;
   padding: 5px 11px;
+  max-width: 100%;
   border-radius: 20px;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -613,7 +614,7 @@ dl > div {
   }
   .list .book {
     padding: 13px 10px;
-    grid-template-columns: 30px minmax(0, 1fr) minmax(83px, 25%);
+    grid-template-columns: 30px minmax(0, 1fr) minmax(92px, 28%);
     gap: 5px 10px;
   }
   .lang,
@@ -671,4 +672,74 @@ dl > div {
   .snapshot {
     font-size: 11px;
   }
+}
+.photo-place {
+  min-width: 0;
+}
+.place-input {
+  position: relative;
+  margin-top: 5px;
+}
+.place-input input {
+  width: 100%;
+  padding-right: 34px;
+}
+.place-input > svg {
+  pointer-events: none;
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%) rotate(90deg);
+  color: var(--green);
+}
+.place-input ul {
+  background: white;
+  position: absolute;
+  z-index: 3;
+  top: 100%;
+  width: 100%;
+  box-shadow: 0 6px 18px #12281f20;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+  margin: 4px 0;
+  max-height: min(185px, 33dvh);
+  overflow: auto;
+  list-style: none;
+  overscroll-behavior: contain;
+}
+.place-input li {
+  cursor: pointer;
+  padding: 10px;
+  font-size: 14px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.place-input li:hover,
+.place-input li[aria-selected="true"] {
+  background: var(--pale);
+  color: var(--green);
+}
+.multiple {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 16px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.related button {
+  padding: 9px 0;
+  width: 100%;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  justify-content: space-between;
+}
+.related button span:first-child {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.job div {
+  min-width: 100px;
+  overflow-wrap: anywhere;
 }

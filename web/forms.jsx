@@ -8,7 +8,9 @@ import {
   fold,
   Labels,
   seriesOf,
+  titleKey,
 } from "./ui";
+import { PhotoLocation } from "./photo-location";
 import { Metadata } from "./metadata";
 const empty = {
   title: "",
@@ -63,12 +65,15 @@ function useSaving() {
   }
   return { save, busy, message: error && <p role="alert">{error}</p> };
 }
-function same(books, v) {
-  return books.some(
+function matches(books, v) {
+  return books.filter(
     (b) =>
       fold(b.title) === fold(v.title) &&
       (!b.author || !v.author || fold(b.author) === fold(v.author)),
   );
+}
+function same(books, v) {
+  return matches(books, v).length > 0;
 }
 function convert(file) {
   return createImageBitmap(file).then(async (img) => {
@@ -102,6 +107,7 @@ export function Scans({ db, show, reload, close }) {
           <div>
             <strong>
               {s.mode === "group" ? "Kilka książek" : "Jedna książka"}
+              {s.photoLocation && " · " + s.photoLocation}
             </strong>
             <small>
               {
@@ -167,7 +173,7 @@ export function Editor({
   const titles = {
     add: "Dodaj do biblioteki",
     edit: "Edytuj egzemplarz",
-    copy: "Dodaj drugi egzemplarz",
+    copy: "Dodaj egzemplarz",
     loan: "Wypożyczenie",
     scan: "Dodaj zdjęcie",
     review: "Sprawdź rozpoznane pozycje",
@@ -182,6 +188,7 @@ export function Editor({
           }
         : {
             ...empty,
+            photoLocation: scan?.photoLocation || "",
             direction: book?.archived ? "in" : "out",
             mode: "group",
           },
@@ -191,6 +198,13 @@ export function Editor({
   const { save, busy, message } = useSaving();
   const field = (field, label, required = false, max = 180) => (
     <Field {...{ field, label, required, max, value: v, on }} />
+  );
+  const place = (
+    <PhotoLocation
+      locations={db.photoLocations}
+      value={v.photoLocation}
+      onChange={(photoLocation) => on({ ...v, photoLocation })}
+    />
   );
   function submit(e) {
     e.preventDefault();
@@ -208,11 +222,20 @@ export function Editor({
           });
           break;
         case "scan":
-          await api("/api/scans/" + v.mode, await convert(file));
+          await api("/api/scans/" + v.mode, await convert(file), "POST", {
+            "X-Bookcase-Photo-Location": encodeURIComponent(v.photoLocation),
+          });
           break;
         case "review":
           await api("/api/scans/" + scan.id + "/accept", {
-            items: rows.filter((r) => r.include),
+            photoLocation: v.photoLocation,
+            items: rows
+              .filter((r) => r.include)
+              .map((row) =>
+                row.publication
+                  ? { publication: row.publication, identifier: row.identifier }
+                  : row,
+              ),
           });
           break;
         default:
@@ -269,6 +292,7 @@ export function Editor({
         {["add", "edit", "copy"].includes(type) && (
           <>
             {type === "copy" && <strong>{book.title}</strong>}
+            {place}
             {field("identifier", "Potwierdzony ISBN lub ISSN", false, 32)}
             {type === "edit" && book.candidates && (
               <div className="candidates">
@@ -333,6 +357,7 @@ export function Editor({
                     <option value="book">Jedna książka</option>
                   </select>
                 </label>
+                {place}
                 <label>
                   Wybierz zdjęcie lub użyj aparatu
                   <input
@@ -353,11 +378,20 @@ export function Editor({
         )}
         {type === "review" && (
           <>
+            {place}
             <p>
-              Pozycje o podobnym tytule są domyślnie odznaczone. Sprawdź każdy
-              numer przed zapisem.
+              Miejsce dotyczy wszystkich zaznaczonych książek. Podobne tytuły są
+              domyślnie odznaczone. Sprawdź numery przed zapisem.
             </p>
             {rows.map((r, i) => {
+              const candidates = matches(db.books, r);
+              const editions = [
+                ...new Map(
+                  candidates
+                    .filter((item) => item.publication)
+                    .map((item) => [item.publication, item]),
+                ).values(),
+              ];
               function change(value) {
                 update(rows.map((item, k) => (k === i ? value : item)));
               }
@@ -372,12 +406,53 @@ export function Editor({
                       }
                     />
                     Dodaj {i + 1}
-                    {same(db.books, r) ? " · możliwy duplikat" : ""}
+                    {candidates.length ? " · możliwy duplikat" : ""}
                   </label>
+                  {candidates.length > 0 && (
+                    <small>
+                      W katalogu ·{" "}
+                      {[
+                        ...new Set(
+                          candidates.map(
+                            (b) => b.photoLocation || "bez miejsca",
+                          ),
+                        ),
+                      ].join(", ")}
+                    </small>
+                  )}
                   <fieldset disabled={!r.include}>
-                    {" "}
-                    {["title", "author", "language", "kind", "identifier"].map(
-                      (k, j) => (
+                    {editions.length > 0 && (
+                      <label>
+                        Zapisz jako
+                        <select
+                          value={r.publication || ""}
+                          onChange={(e) =>
+                            change({
+                              ...r,
+                              publication: Number(e.target.value) || undefined,
+                            })
+                          }
+                        >
+                          <option value="">Osobny wpis</option>
+                          {editions.map((b) => (
+                            <option key={b.publication} value={b.publication}>
+                              Kolejny egzemplarz ·{" "}
+                              {[
+                                b.title,
+                                b.author,
+                                b.subtitle,
+                                b.publisher,
+                                b.identifier || "#" + b.id,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {!r.publication &&
+                      ["title", "author", "language", "kind"].map((k, j) => (
                         <Field
                           key={k}
                           value={r}
@@ -387,19 +462,19 @@ export function Editor({
                             r.include && (k === "title" || k === "kind")
                           }
                           field={k}
-                          label={
-                            [
-                              "Tytuł",
-                              "Autor",
-                              "Język",
-                              "Rodzaj",
-                              "ISBN / ISSN",
-                            ][j]
-                          }
+                          label={["Tytuł", "Autor", "Język", "Rodzaj"][j]}
                         />
-                      ),
+                      ))}
+                    <Field
+                      value={r}
+                      on={change}
+                      max={32}
+                      field="identifier"
+                      label="ISBN / ISSN"
+                    />
+                    {!r.publication && (
+                      <Metadata books={db.books} value={r} on={change} />
                     )}
-                    <Metadata books={db.books} value={r} on={change} />
                   </fieldset>
                 </fieldset>
               );
@@ -454,7 +529,11 @@ export function Editor({
     </Dialog>
   );
 }
-export function Details({ book: b, close, show, browse, reload }) {
+export function Details({ book: b, close, show, browse, reload, db, open }) {
+  const related = db.books.filter(
+    (item) =>
+      !item.archived && item.id !== b.id && titleKey(item) === titleKey(b),
+  );
   const [history, set] = useState([]),
     [err, fail] = useState("");
   const { save, busy, message } = useSaving();
@@ -476,6 +555,22 @@ export function Details({ book: b, close, show, browse, reload }) {
           {b.due && <span>Zwrot do {b.due}</span>}
         </div>
         <Labels book={b} browse={browse} />
+        {related.length > 0 && (
+          <section className="related">
+            <h3>Inne egzemplarze tego tytułu</h3>
+            {related.map((item) => (
+              <button key={item.id} onClick={() => open(item)}>
+                <span>
+                  {[item.publisher, item.identifier || "#" + item.id]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+                <Badge book={item} />
+                <Icon name="right" size={16} />
+              </button>
+            ))}
+          </section>
+        )}
         {b.summary && (
           <section className="summary">
             <h3>O czym jest?</h3>
@@ -536,6 +631,7 @@ export function Details({ book: b, close, show, browse, reload }) {
         {message || err}
         <dl>
           {[
+            ["Miejsce zdjęcia", b.photoLocation],
             ["Rodzaj", b.kind],
             ["Język", b.language],
             ["Wydawca", b.publisher],

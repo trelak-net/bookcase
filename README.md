@@ -4,11 +4,15 @@ Bookcase is a self-hosted web app for a home library. Its Polish interface lets 
 
 ## Browse the catalog
 
-Open **Katalog**. Use **Kategorie** to select an exact category. Combine it with a series, language, publication type or search text. Select a category or series next to a title to see related books.
+Open **Katalog**. Use **Kategorie** to select an exact category. Combine it with a series, photo location, language, publication type or search text. Select a category or series next to a title to see related books.
 
 A publication can belong to several series. Each series has its own volume number for the publication and an optional total for the series. For example, **3/4** means volume three of four. Select a series to sort by volume and see how many different numbered volumes are in the library. Extra copies of a volume count once.
 
 Select a title to read its description and follow the source link. Use **Edytuj** to change the categories, series, description and HTTPS source address. You can also enter these details when you add a title or review a photo.
+
+Select **Miejsce zrobienia zdjęcia** to open the list of locations. Select a name or type a new one. Bookcase saves the name when you submit the photo or save the copy. You can correct the location for the entire photo during review. Use **Edytuj** to change it for one copy later. The catalog badge shows the location. During a loan, it shows the borrower or owner.
+
+When several active copies have the same title, author and subtitle, the catalog offers **Tylko tytuły z kilkoma egzemplarzami**. Open a copy to see the other copies across all locations. Each copy keeps its own loan history.
 
 ## Run on one computer
 
@@ -38,7 +42,7 @@ The HTML file contains the catalog and notes. It supports offline search and nav
 
 ### Upgrade a catalog
 
-Stop the service and back up the database before an upgrade. Start the new version, or run `dotnet run --project Bookcase.csproj -- --migrate` with the service stopped. Migration keeps the publication and copy IDs, identifiers, loans and pending review text. It removes the previous photo and location data from the active database. Keep old backups and exports private. Generate a new HTML export after migration.
+Stop the service and back up the database before an upgrade. Start the new version, or run `dotnet run --project Bookcase.csproj -- --migrate` with the service stopped. Migration keeps the publication and copy IDs, identifiers, loans and pending review text. It removes the old shelf photos and shelf positions from the active database. Keep old backups and exports private. Generate a new HTML export after migration.
 
 ### Import a CSV inventory
 
@@ -82,9 +86,9 @@ The optional Python worker polls Bookcase for one photo at a time. It passes tha
 1. Use a dedicated account with Python 3.11 or later and an authenticated Codex CLI. Install `worker/agent.py` in `~/.local/share/bookcase/` and `ops/bookcase-scan.service` in `~/.config/systemd/user/`.
 2. Generate a random secret with `openssl rand -hex 32`. Put it in `BOOKCASE_SCAN_TOKEN` on the server and in the worker's `~/.config/bookcase/worker.env`. In that file, also set `BOOKCASE_URL` to the private HTTPS origin. Use mode 0600 for both environment files. Restart the server with the updated environment.
 3. Run `systemctl --user daemon-reload` and `systemctl --user enable --now bookcase-scan.service` on the worker host.
-4. Select **Zdjęcia → Dodaj zdjęcie**. Specify whether the photo shows one book or several books. Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for probable duplicates.
+4. Select **Zdjęcia → Dodaj zdjęcie**. Specify whether the photo shows one book or several books. Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for possible duplicates. To add another copy, select the row and choose **Kolejny egzemplarz** under **Zapisz jako**. Use **Osobny wpis** for a different edition.
 
-The upload limit is 12 MiB. Bookcase holds each JPEG in memory until a worker takes the job or the waiting period expires after one hour. The queue holds up to 100 images and 96 MiB. The worker uses a temporary directory and removes it after recognition, including on error. The web app stores only the job status and text for review. Only an accepted review adds copies to the catalog.
+The upload limit is 12 MiB. Bookcase holds each JPEG in memory until a worker takes the job or the waiting period expires after one hour. The queue holds up to 100 images and 96 MiB. The worker uses a temporary directory and removes it after recognition, including on error. The web app stores the job status, the selected location and text for review. The location stays in the catalog database. The worker receives only the image, the recognition mode and the job credentials. Only an accepted review adds copies to the catalog.
 
 The worker has a 15-minute lease and a 13-minute recognition timeout. Submit the photo again if recognition fails or the server restarts during processing. Completed proposals remain available for review after a restart.
 
@@ -92,7 +96,7 @@ The worker has a 15-minute lease and a 13-minute recognition timeout. Submit the
 
 Set a separate random `BOOKCASE_MCP_TOKEN` to enable the read-only HTTP endpoint at `/mcp`. Each token needs at least 32 characters. A missing or shorter token disables its corresponding endpoint. The server rejects identical active tokens. Use the HTTP header `Authorization: Bearer <token>`.
 
-The `search` tool accepts a string named `query`. The `fetch` tool accepts a copy ID as a string named `id`. It returns publication data, categories, series, the description, its source and loan status. It omits photos, personal notes and borrower identities. Keep the web interface, `/api` and `/worker` on the private network.
+The `search` tool accepts a string named `query`. The `fetch` tool accepts a copy ID as a string named `id`. It returns publication data, categories, series, the description, its source and loan status. It omits photos, locations, personal notes and borrower identities. Keep the web interface, `/api` and `/worker` on the private network.
 
 ## Code and tests
 

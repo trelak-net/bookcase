@@ -50,11 +50,22 @@ export function fold(s) {
     .normalize("NFD")
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
-export function filterBooks(books, q, { category, series, lang, kind } = {}) {
+// Group matching titles for display only. Separate editions keep their own records.
+export function titleKey(b) {
+  const title = fold(b.title);
+  if (!title) return JSON.stringify([b.publication ?? b.id]);
+  return JSON.stringify([title, fold(b.author), fold(b.subtitle)]);
+}
+export function filterBooks(
+  books,
+  q,
+  { category, series, lang, kind, photoLocation } = {},
+) {
   const tokens = q.trim().split(/\s+/).map(fold).filter(Boolean);
   return books.filter((b) => {
     const categories = b.categories || [],
       cycles = b.series || [];
+    if (photoLocation && b.photoLocation !== photoLocation) return false;
     if ((lang && lang !== b.language) || (kind && kind !== b.kind))
       return false;
     if (
@@ -81,6 +92,7 @@ export function filterBooks(books, q, { category, series, lang, kind } = {}) {
         b.identifier,
         b.candidates,
         b.person,
+        b.photoLocation,
         b.kind,
         b.language,
       ].join(" "),
@@ -88,11 +100,17 @@ export function filterBooks(books, q, { category, series, lang, kind } = {}) {
     return tokens.every((t) => key.includes(t));
   });
 }
-export async function api(url, body, method = body ? "POST" : "GET") {
+export async function api(
+  url,
+  body,
+  method = body ? "POST" : "GET",
+  headers = {},
+) {
   const r = await fetch(url, {
     method,
     headers: {
       "X-Bookcase": "1",
+      ...headers,
       ...(body
         ? {
             "Content-Type":
@@ -119,7 +137,7 @@ export function status(b) {
       ? "U: " + b.person
       : b.direction === "in"
         ? "Od: " + b.person
-        : "W bibliotece";
+        : b.photoLocation || "W bibliotece";
 }
 export function Badge({ book: b }) {
   return (

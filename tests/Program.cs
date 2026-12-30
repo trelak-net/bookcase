@@ -18,9 +18,10 @@ try
     var checks = 0;
     void Check(bool valid, string what) { if (!valid) throw new Exception(what); checks++; }
     using var client = app.GetTestClient();
-    async Task<JsonElement> Send(string path, object? body = null, int status = 200, string? token = null, string? method = null, bool ui = true)
+    async Task<JsonElement> Send(string path, object? body = null, int status = 200, string? token = null, string? method = null, bool ui = true, string? photoLocation = null)
     {
         using var req = new HttpRequestMessage(new HttpMethod(method ?? (body == null ? "GET" : "POST")), path);
+        if (photoLocation != null) req.Headers.Add("X-Bookcase-Photo-Location", Uri.EscapeDataString(photoLocation));
         if (ui) req.Headers.Add("X-Bookcase", "1");
         if (token != null) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (body is byte[] data)
@@ -53,13 +54,15 @@ try
     await Send("/api/books", new { title = "Test", kind = "Album", series = new[] { new { name = "ABC" }, new { name = "abc" } } }, 400);
     await Send("/api/books", new { title = "Test", kind = "Album", summary = "Test", summaryUrl = "javascript:alert()" }, 400);
     await Send("/api/books", new { title = "T", kind = "Album", identifier = "12345678" }, 400);
-    await Send("/api/books", new { title = "Żółw", kind = "Album", identifier = "978-0-306-40615-7", categories = new[] { "Przyroda", "Przyroda", "Atlas" }, summary = "Opis", summaryUrl = "https://example.org/book", series = new object[] { new { name = "Fauna", volume = 3, total = 4 }, new { name = "Zoologia" } } });
-    await Send("/api/books", new { publication = 1 });
+    await Send("/api/books", new { title = "Test", kind = "Album", photoLocation = new string('x', 101) }, 400);
+    await Send("/api/books", new { title = "Żółw", kind = "Album", photoLocation = "  Test   Room  ", identifier = "978-0-306-40615-7", categories = new[] { "Przyroda", "Przyroda", "Atlas" }, summary = "Opis", summaryUrl = "https://example.org/book", series = new object[] { new { name = "Fauna", volume = 3, total = 4 }, new { name = "Zoologia" } } });
+    await Send("/api/books", new { publication = 1, photoLocation = "Other" });
     var initial = await Send("/api/catalog");
     Check(initial.GetProperty("books").GetArrayLength() == 2, "Copy insert");
     var duplicate = initial.GetProperty("books")[1];
     Check(duplicate.GetProperty("series").GetArrayLength() == 2 && duplicate.GetProperty("categories").GetArrayLength() == 2 && duplicate.GetProperty("summary").GetString() == "Opis", "Shared publication metadata");
-    var edit = new { title = "Żółw", author = "Jan", kind = "Album", revision = 1, identifier = "0378-5955" };
+    Check(initial.GetProperty("books")[0].GetProperty("photoLocation").GetString() == "Test Room" && duplicate.GetProperty("photoLocation").GetString() == "Other", "Independent copy locations");
+    var edit = new { photoLocation = "test room", title = "Żółw", author = "Jan", kind = "Album", revision = 1, identifier = "0378-5955" };
     await Send("/api/books/1", edit, method: "PUT");
     await Send("/api/books/1", edit, 409, method: "PUT");
     await Send("/api/books/1/loans", new { person = "Private Person", direction = "out", due = "2027-01-02" });
@@ -78,7 +81,7 @@ try
     var search = await Send("/mcp", new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = "search", arguments = new { query = "zolw przyroda fauna 03785955" } } }, token: mcpToken);
     Check(search.GetProperty("result").GetProperty("structuredContent").GetProperty("results").GetArrayLength() == 1, "Folded search");
     var item = await Send("/mcp", new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name = "fetch", arguments = new { id = "1" } } }, token: mcpToken);
-    Check(!item.ToString().Contains("Private Person") && item.ToString().Contains("Fauna"), "Private MCP view");
+    Check(!item.ToString().Contains("Private Person") && !item.ToString().Contains("Test Room") && item.ToString().Contains("Fauna"), "Private MCP view");
     Check(item.GetProperty("result").GetProperty("structuredContent").GetProperty("url").GetString() == "https://books.example.org/#book/1", "MCP copy link");
     await Send("/api/books/1/return", new { loan = 1 });
     await Send("/api/books/1/return", new { loan = 1 }, 409);
@@ -88,10 +91,15 @@ try
     var jpeg = new byte[128];
     jpeg[0] = jpeg[2] = jpeg[^2] = 255; jpeg[1] = 216; jpeg[^1] = 217;
     await Send("/api/scans/book", new byte[5], 400);
-    await Send("/api/scans/group", jpeg);
+    await Send("/api/scans/group", jpeg, 400, photoLocation: new string('y', 101));
+    await Send("/api/scans/group", jpeg, photoLocation: "Łódź + Łąka / 2");
+    var queue = await Send("/api/catalog");
+    Check(queue.GetProperty("photoLocations").GetArrayLength() == 3, "Deduplicate locations");
+    Check(queue.GetProperty("scans")[0].GetProperty("photoLocation").GetString() == "Łódź + Łąka / 2", "Decode location header");
     var task = await Send("/worker/claim", new { }, token: scanToken);
     await Send("/worker/claim", new { }, 204, scanToken);
     Check(task.GetProperty("jpeg").GetBytesFromBase64().SequenceEqual(jpeg), "One-time photo transfer");
+    Check(!task.TryGetProperty("photoLocation", out _), "Keep the location local");
     var lease = task.GetProperty("lease").GetString();
     var rows = new[] { new { title = "A", kind = "Album", box = new[] { 12, 10, 9, 65 } }, new { title = "B", kind = "Album", box = new[] { 23, 10, 9, 65 } } };
     await Send("/worker/1", new { lease = "old", items = rows }, 409, scanToken);
@@ -103,6 +111,7 @@ try
     await Send("/api/scans/1/accept", new { items = rows }, 404);
     var catalog = await Send("/api/catalog");
     Check(catalog.GetProperty("books").GetArrayLength() == 4 && catalog.GetProperty("scans").GetArrayLength() == 0, "Atomic import and cleanup");
+    Check(catalog.GetProperty("books").EnumerateArray().Skip(2).All(b => b.GetProperty("photoLocation").GetString() == "Łódź + Łąka / 2"), "Inherit the location for each accepted copy");
     await Send("/api/photos/1", status: 404);
     await Send("/api/scans/book", jpeg);
     var second = await Send("/worker/claim", new { }, token: scanToken);
@@ -110,6 +119,14 @@ try
     await Send("/worker/claim", new { }, 204, scanToken);
     await Send("/api/scans/2", method: "DELETE");
     await Send("/api/photos/2", status: 404);
+    await Send("/api/scans/book", jpeg, photoLocation: "Other");
+    var third = await Send("/worker/claim", new { }, token: scanToken);
+    await Send("/worker/3", new { lease = third.GetProperty("lease"), items = rows.Take(1) }, token: scanToken);
+    await Send("/api/scans/3/accept", new { photoLocation = "Reading room", items = new[] { new { publication = 1 } } });
+    var changed = (await Send("/api/catalog")).GetProperty("books");
+    Check(changed[4].GetProperty("publication").GetInt64() == 1 && changed[4].GetProperty("photoLocation").GetString() == "Reading room" && changed[1].GetProperty("photoLocation").GetString() == "Other", "Review another copy with a corrected location");
+    await Send("/api/books/5", new { title = "Żółw", kind = "Album", revision = 1, photoLocation = "" }, method: "PUT");
+    Check((await Send("/api/catalog")).GetProperty("books")[4].GetProperty("photoLocation").GetString() == "", "Clear location");
     var replacement = await Send("/api/scans/book", jpeg);
     Check(replacement.GetProperty("id").GetInt64() > 2, "Prevent reuse of a cancelled scan ID");
     await Send("/api/scans/2", status: 404, method: "DELETE");
@@ -127,7 +144,8 @@ try
     using var upgradedClient = upgraded.GetTestClient();
     var after = await upgradedClient.GetFromJsonAsync<JsonElement>("/api/catalog");
     Check(after.GetProperty("scans")[0].GetProperty("state").GetString() == "failed", "Discard pending uploads on restart");
-    Check(after.GetProperty("books").GetArrayLength() == 4, "Preserve catalog during upgrade");
+    Check(after.GetProperty("books").GetArrayLength() == 5, "Preserve catalog during upgrade");
+    Check(after.GetProperty("photoLocations").GetArrayLength() == 4 && after.GetProperty("books")[3].GetProperty("photoLocation").GetString() == "Łódź + Łąka / 2", "Remember saved names and copy locations");
     await upgraded.StopAsync();
 
     // Simulate an existing catalog with a loan and two photo jobs.

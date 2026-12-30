@@ -69,7 +69,8 @@ static class Scans
                 throw new Invalid("Plik nie jest zdjęciem JPEG do 12 MiB.");
             return db.Write(() =>
             {
-                var id = db.Insert("INSERT INTO scans(mode,state,created,expires) VALUES(@p0,'waiting',datetime('now'),unixepoch()+3600)", mode);
+                var location = PhotoLocations.Resolve(db, Uri.UnescapeDataString(request.Headers["X-Bookcase-Photo-Location"].ToString()));
+                var id = db.Insert("INSERT INTO scans(mode,state,created,expires,photo_location) VALUES(@p0,'waiting',datetime('now'),unixepoch()+3600,@p1)", mode, location);
                 uploads.Add(id, bytes);
                 return new { id };
             });
@@ -109,12 +110,15 @@ static class Scans
         });
         app.MapPost("/api/scans/{id:long}/accept", (long id, JsonElement b, Database db) => db.Write(() =>
         {
-            var scan = db.One("SELECT mode,state FROM scans WHERE id=@p0", id);
+            var scan = db.One("SELECT mode,state,photo_location FROM scans WHERE id=@p0", id);
             if ((string)scan["state"]! != "review") throw new Invalid("Zlecenie jest niedostępne.", 409);
             var items = Items(b);
             if (items.GetArrayLength() < 1) throw new Invalid("Wybierz przynajmniej jedną pozycję.");
             if ((string)scan["mode"]! == "book" && items.GetArrayLength() != 1) throw new Invalid("Wybierz jedną pozycję.");
-            foreach (var item in items.EnumerateArray()) Catalog.Create(db, item, "photo");
+            var location = b.TryGetProperty("photoLocation", out _)
+                ? PhotoLocations.Resolve(db, b.Text("photoLocation", 100))
+                : (long?)scan["photo_location"];
+            foreach (var item in items.EnumerateArray()) Catalog.Create(db, item, "photo", location);
             db.Run("DELETE FROM scans WHERE id=@p0", id);
             return Results.Ok();
         }));

@@ -1,0 +1,16 @@
+[Unit]
+Description=Bookcase photo queue
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=%h/.config/bookcase/worker.env
+ExecStart=/usr/bin/python3 %h/.local/share/bookcase/agent.py
+Restart=on-failure
+RestartSec=30
+UMask=0077
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

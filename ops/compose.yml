@@ -1,0 +1,31 @@
+services:
+  bookcase:
+    image: mcr.microsoft.com/dotnet/aspnet:10.0
+    pull_policy: missing
+    restart: unless-stopped
+    working_dir: /app
+    entrypoint: ["dotnet", "Bookcase.dll"]
+    user: "${BOOKCASE_UID:?Set BOOKCASE_UID}:${BOOKCASE_GID:?Set BOOKCASE_GID}"
+    environment:
+      BOOKCASE_HOST: ${BOOKCASE_HOST:?Set BOOKCASE_HOST}
+      BOOKCASE_DATA: /data
+      BOOKCASE_CONTAINER: "true"
+      BOOKCASE_SCAN_TOKEN: ${BOOKCASE_SCAN_TOKEN:-}
+      BOOKCASE_MCP_TOKEN: ${BOOKCASE_MCP_TOKEN:-}
+      DOTNET_EnableDiagnostics: "0"
+      ASPNETCORE_HTTP_PORTS: ""
+      HOME: /tmp
+    volumes:
+      - ./release:/app:ro
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [proxy]
+networks:
+  proxy:
+    external: true
+    name: ${BOOKCASE_PROXY_NETWORK:-app-proxy}

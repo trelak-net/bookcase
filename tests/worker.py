@@ -1,9 +1,11 @@
 import base64
+import json
 import os
 import sys
 import tempfile
 import time
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +15,36 @@ import enrich
 
 
 class WorkerTest(unittest.TestCase):
+    def test_release(self):
+        root = Path(__file__).resolve().parents[1]
+        version = ET.parse(root / "Bookcase.csproj").findtext("./PropertyGroup/Version")
+        self.assertEqual(agent.VERSION, version)
+        self.assertEqual(
+            json.loads((root / "package.json").read_text())["version"], version
+        )
+        lock = json.loads((root / "package-lock.json").read_text())
+        self.assertEqual(lock["version"], version)
+        self.assertEqual(lock["packages"][""]["version"], version)
+        self.assertIn(f"## [{version}]", (root / "CHANGELOG.md").read_text())
+
+    def test_unsourced_categories(self):
+        item = {"title": "Test", "subtitle": "Poradnik"}
+        response = {
+            "index": 0,
+            "inferredCategories": ["Poradnik"],
+            "identifiers": ["9780306406157"],
+            "summary": "Missing source",
+            "sources": [],
+        }
+        with patch.object(enrich, "research", return_value=[response]):
+            result = enrich.enrich([dict(item)], time.monotonic() + 80)
+            self.assertEqual(result, [{**item, "inferredCategories": ["Poradnik"]}])
+        with patch.object(enrich, "research", side_effect=TimeoutError()):
+            self.assertEqual(
+                enrich.enrich(result, time.monotonic() + 80)[0]["inferredCategories"],
+                ["Poradnik"],
+            )
+
     def test_existing_book(self):
         item = {
             "title": "Test",
@@ -158,7 +190,7 @@ set -eu
 test -z "${BOOKCASE_SCAN_TOKEN:-}"
 test -f schema.json
 test "$(cat photo.jpg)" = fake
-echo '{"items":[{"title":"Test","author":"A","kind":"Album","identifier":"","language":"PL"}]}' >result.json
+echo '{"items":[{"title":"Test","author":"A","kind":"Album","identifier":"","language":"PL","inferredCategories":["Sztuka"]}]}' >result.json
 """)
             binary.chmod(0o700)
             with (
@@ -178,12 +210,18 @@ echo '{"items":[{"title":"Test","author":"A","kind":"Album","identifier":"","lan
                         "jpeg": base64.b64encode(b"fake").decode(),
                         "mode": "group",
                         "id": 9,
+                        "acknowledgeRecognition": True,
                     },
+                    None,
                     None,
                 ]
                 self.assertTrue(agent.process("https://example.test", "fake"))
+                self.assertEqual(req.call_args_list[1].args[2], "9/recognized")
                 self.assertEqual(req.call_args.args[2], "9")
                 self.assertEqual(req.call_args.args[3]["items"][0]["title"], "Test")
+                self.assertEqual(
+                    req.call_args.args[3]["items"][0]["inferredCategories"], ["Sztuka"]
+                )
 
     def test_failure(self):
         with patch.object(

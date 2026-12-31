@@ -12,6 +12,7 @@ import {
 } from "./ui";
 import { Editor, Details, Scans } from "./forms";
 import { PhotoInput } from "./photo-input";
+import { version } from "../package.json";
 import "./style.css";
 
 export function App({ initial = globalThis.bookcaseSnapshot }) {
@@ -494,9 +495,17 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
           </>
         )}
         <small className="source">
-          Bookcase ·{" "}
+          Bookcase {version} ·{" "}
           <a
-            href="https://github.com/trelak-net/bookcase"
+            href={`https://github.com/trelak-net/bookcase/releases/tag/v${version}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Co nowego?
+          </a>{" "}
+          ·{" "}
+          <a
+            href={`https://github.com/trelak-net/bookcase/tree/v${version}`}
             target="_blank"
             rel="noreferrer"
           >

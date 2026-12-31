@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -22,6 +23,9 @@ server.Run();
 
 public static class Bookcase
 {
+    public static string Version { get; } = typeof(Bookcase).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+
     public static WebApplication Build(string[] args, Action<WebApplicationBuilder>? configure = null)
     {
         var builder = WebApplication.CreateBuilder(args);
@@ -33,7 +37,7 @@ public static class Bookcase
         var path = Path.Combine(root, "books.db");
         using (var startup = new Database(path)) startup.Initialize();
         builder.Services.AddScoped(_ => new Database(path));
-        builder.Services.AddSingleton<Uploads>();
+        builder.Services.AddSingleton(sp => new Uploads(sp.GetRequiredService<IServiceScopeFactory>(), root));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Uploads>());
         builder.WebHost.ConfigureKestrel(server =>
         {
@@ -79,7 +83,7 @@ public static class Bookcase
         });
         app.UseDefaultFiles();
         app.UseStaticFiles();
-        app.MapGet("/health", () => new { ok = true });
+        app.MapGet("/health", () => new { ok = true, version = Version });
         Catalog.Map(app);
         Covers.Map(app);
         Loans.Map(app);

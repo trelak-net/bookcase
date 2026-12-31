@@ -35,7 +35,7 @@ try
         Check((int)response.StatusCode == status, $"{path} expected {status}, got {response.StatusCode} {text}");
         return text.Length == 0 ? default : JsonSerializer.Deserialize<JsonElement>(text);
     }
-    await Send("/health");
+    Check((await Send("/health")).GetProperty("version").GetString() == Bookcase.Version, "Health reports release version");
     client.DefaultRequestHeaders.Host = "malicious.example";
     await Send("/health", status: 403);
     client.DefaultRequestHeaders.Host = "books.example.org";
@@ -75,7 +75,8 @@ try
     Check(invalid.GetProperty("error").GetProperty("code").GetInt32() == -32602, "Arguments required");
     await Send("/mcp", query, 401, scanToken);
     await Send("/worker/claim", new { }, 401, mcpToken);
-    await Send("/mcp", new { jsonrpc = "2.0", id = 1, method = "initialize", @params = new { protocolVersion = "2025-11-25" } }, token: mcpToken);
+    var handshake = await Send("/mcp", new { jsonrpc = "2.0", id = 1, method = "initialize", @params = new { protocolVersion = "2025-11-25" } }, token: mcpToken);
+    Check(handshake.GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString() == Bookcase.Version, "MCP reports release version");
     await Send("/mcp", new { jsonrpc = "2.0", method = "notifications/initialized" }, 202, mcpToken);
     Check((await Send("/mcp", query, token: mcpToken)).GetProperty("result").GetProperty("tools").GetArrayLength() == 2, "Tools");
     var search = await Send("/mcp", new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = "search", arguments = new { query = "zolw przyroda fauna 03785955" } } }, token: mcpToken);
@@ -98,9 +99,16 @@ try
     Check(queue.GetProperty("scans")[0].GetProperty("photoLocation").GetString() == "Łódź + Łąka / 2", "Decode location header");
     var task = await Send("/worker/claim", new { }, token: scanToken);
     await Send("/worker/claim", new { }, 204, scanToken);
-    Check(task.GetProperty("jpeg").GetBytesFromBase64().SequenceEqual(jpeg), "One-time photo transfer");
+    Check(task.GetProperty("jpeg").GetBytesFromBase64().SequenceEqual(jpeg), "Photo transfer");
     Check(!task.TryGetProperty("photoLocation", out _), "Keep the location local");
     var lease = task.GetProperty("lease").GetString();
+    var uploads = Path.Combine(root, "pending-photos");
+    string Photo(long id) => Path.Combine(uploads, $"{id}.jpg");
+    Check(task.GetProperty("acknowledgeRecognition").GetBoolean() && File.Exists(Photo(1)), "Keep the photo during recognition");
+    await Send("/worker/1/recognized", new { lease = "old" }, 409, scanToken);
+    Check(File.Exists(Photo(1)), "A stale worker cannot delete a photo");
+    await Send("/worker/1/recognized", new { lease }, token: scanToken);
+    Check(!File.Exists(Photo(1)), "Delete before catalog search");
     var rows = new[] { new { title = "A", kind = "Album", box = new[] { 12, 10, 9, 65 } }, new { title = "B", kind = "Album", box = new[] { 23, 10, 9, 65 } } };
     await Send("/worker/1", new { lease = "old", items = rows }, 409, scanToken);
     await Send("/worker/1", new { lease, items = rows }, token: scanToken);
@@ -116,6 +124,7 @@ try
     await Send("/api/scans/book", jpeg);
     var second = await Send("/worker/claim", new { }, token: scanToken);
     await Send("/worker/2", new { lease = second.GetProperty("lease"), failed = true }, token: scanToken);
+    Check(!File.Exists(Photo(2)), "Clean up a failed job");
     await Send("/worker/claim", new { }, 204, scanToken);
     await Send("/api/scans/2", method: "DELETE");
     await Send("/api/photos/2", status: 404);
@@ -142,12 +151,14 @@ try
         coverData = jpeg,
         coverSource = "https://example.org/art",
         categories = new[] { "Art" },
+        inferredCategories = new[] { "History" },
         summary = "Short.",
         summaryUrl = "https://example.org/book"
     };
     await Send($"/worker/{lookupId}", new { lease = queryJob.GetProperty("lease"), items = new[] { proposed } }, token: scanToken);
     var artReview = (await Send("/api/catalog")).GetProperty("scans")[0];
     var data = JsonSerializer.Deserialize<JsonElement>(artReview.GetProperty("result").GetString()!)[0];
+    Check(!data.GetProperty("categoriesInferred").GetBoolean() && data.GetProperty("categories")[0].GetString() == "Art", "Prefer catalog categories");
     Check(artReview.GetProperty("target").GetInt64() == 3 && !data.TryGetProperty("coverData", out _) && data.GetProperty("candidates").GetString() == "9780306406157" && data.GetProperty("evidence").GetString() == "https://example.org/book", "Proposal filters links and numbers, stores the image separately");
     string preview = $"/api/scans/{lookupId}/cover/0";
     Check((await client.GetByteArrayAsync(preview)).SequenceEqual(jpeg), "Preview");
@@ -171,6 +182,30 @@ try
     Check((await Send("/api/catalog")).GetProperty("books")[2].GetProperty("coverSource").GetString() == "own", "Discarding the proposal preserves the custom image");
     await Send("/api/books/3", new { revision = 3, title = "A", kind = "Album", coverData = (string?)null }, method: "PUT");
     await Send("/api/books/3/cover", status: 404);
+    var inferredId = (await Send("/api/books/4/enrich", new { })).GetProperty("id").GetInt64();
+    var infer = await Send("/worker/claim", new { }, token: scanToken);
+    var unsourced = new
+    {
+        title = "B",
+        categories = new[] { "Ignored" },
+        inferredCategories = new object[] { " Poradnik ", "poradnik", "A,B", 42, "", "Organizacja domu" },
+        identifiers = new[] { "9780306406157" },
+        summary = "Unverified",
+        summaryUrl = "https://example.org/book",
+        series = new[] { new { name = "Unverified" } }
+    };
+    await Send($"/worker/{inferredId}", new { lease = infer.GetProperty("lease"), items = new[] { unsourced } }, token: scanToken);
+    var inferredReview = (await Send("/api/catalog")).GetProperty("scans")[0];
+    var fallback = JsonSerializer.Deserialize<JsonElement>(inferredReview.GetProperty("result").GetString()!)[0];
+    Check(fallback.GetProperty("categoriesInferred").GetBoolean() &&
+        fallback.GetProperty("categories").EnumerateArray().Select(c => c.GetString()).SequenceEqual(new[] { "Poradnik", "Organizacja domu" }),
+        "Validate and mark inferred categories");
+    Check(fallback.GetProperty("summary").GetString() == "" && fallback.GetProperty("series").GetArrayLength() == 0 &&
+        fallback.GetProperty("candidates").GetString() == "" && fallback.GetProperty("evidence").GetString() == "", "Only categories can be inferred");
+    await Send($"/api/scans/{inferredId}", method: "DELETE");
+    var toCancel = (await Send("/api/scans/book", jpeg)).GetProperty("id").GetInt64();
+    await Send($"/api/scans/{toCancel}", method: "DELETE");
+    Check(!File.Exists(Photo(toCancel)), "Deleting a waiting job removes its photo");
     var replacement = await Send("/api/scans/book", jpeg);
     Check(replacement.GetProperty("id").GetInt64() > 2, "Prevent reuse of a cancelled scan ID");
     await Send("/api/scans/2", status: 404, method: "DELETE");
@@ -183,11 +218,35 @@ try
     await Send("/worker/claim", new { }, 404, scanToken);
     await app.StopAsync();
 
+    Environment.SetEnvironmentVariable("BOOKCASE_SCAN_TOKEN", scanToken);
+    var queuedId = replacement.GetProperty("id").GetInt64();
+    using var queueDb = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(root, "books.db")}");
+    queueDb.Open();
+    using var queueCmd = queueDb.CreateCommand();
+    queueCmd.CommandText = "SELECT count(*) FROM scans WHERE state='waiting' AND expires IS NULL";
+    Check((long)queueCmd.ExecuteScalar()! == 1, "Waiting photos have no deadline");
+    queueCmd.CommandText = "UPDATE scans SET created=datetime('now','-2 days'), expires=unixepoch()-1";
+    queueCmd.ExecuteNonQuery();
+    File.WriteAllBytes(Photo(9999), jpeg);
     using var upgraded = Bookcase.Build([], b => b.WebHost.UseTestServer());
     await upgraded.StartAsync();
     using var upgradedClient = upgraded.GetTestClient();
     var after = await upgradedClient.GetFromJsonAsync<JsonElement>("/api/catalog");
-    Check(after.GetProperty("scans")[0].GetProperty("state").GetString() == "failed", "Discard pending uploads on restart");
+    Check(after.GetProperty("scans")[0].GetProperty("state").GetString() == "waiting" && !File.Exists(Photo(9999)), "Restore old waiting jobs and remove orphan files");
+    upgradedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", scanToken);
+    async Task<JsonElement> ClaimAgain()
+    {
+        using var response = await upgradedClient.PostAsJsonAsync("/worker/claim", new { });
+        return await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>();
+    }
+    var beforeExpiry = await ClaimAgain();
+    queueCmd.CommandText = "UPDATE scans SET expires=unixepoch()-1 WHERE state='working'";
+    queueCmd.ExecuteNonQuery();
+    var retried = await ClaimAgain();
+    Check(retried.GetProperty("id").GetInt64() == queuedId && retried.GetProperty("jpeg").GetBytesFromBase64().SequenceEqual(jpeg)
+        && retried.GetProperty("lease").GetString() != beforeExpiry.GetProperty("lease").GetString(), "Retry interrupted recognition with a fresh lease");
+    var done = await upgradedClient.PostAsJsonAsync($"/worker/{queuedId}", new { lease = retried.GetProperty("lease"), items = rows.Take(1) });
+    Check(done.IsSuccessStatusCode && !Directory.EnumerateFiles(uploads).Any(), "An older worker can complete a restored scan");
     Check(after.GetProperty("books").GetArrayLength() == 5, "Preserve catalog during upgrade");
     Check(after.GetProperty("photoLocations").GetArrayLength() == 4 && after.GetProperty("books")[3].GetProperty("photoLocation").GetString() == "Łódź + Łąka / 2", "Remember saved names and copy locations");
     await upgraded.StopAsync();

@@ -47,6 +47,12 @@ export function Metadata({ books, value, on, proposal }) {
           onChange={(e) => setCategories(e.target.value)}
         />
       </label>
+      {(proposal?.categoriesInferred || value.categoriesInferred) && (
+        <small>
+          Agent zaproponował kategorie na podstawie tytułu, autora i podtytułu.
+          Sprawdź, czy pasują.
+        </small>
+      )}
       {extraCategories?.length > 0 && (
         <div className="candidates">
           <small>Proponowane kategorie</small>

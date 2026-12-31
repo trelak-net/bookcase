@@ -38,6 +38,10 @@ const db = {
 const render = (type, props) =>
   renderToStaticMarkup(React.createElement(type, props));
 assert.match(render(App, { initial: db }), /Miasta · 3\/4/);
+const { version } = JSON.parse(fs.readFileSync("package.json", "utf8"));
+const home = render(App, { initial: db });
+assert.ok(home.includes("Bookcase " + version));
+assert.ok(home.includes("releases/tag/v" + version));
 assert.match(render(Details, { book: example, db }), /Źródło opisu/);
 const copies = {
   ...db,
@@ -81,6 +85,56 @@ for (const type of ["loan", "edit", "add", "scan", "copy", "review"]) {
   }
 }
 const copy = { ...example, revision: 1, coverSource: "own" };
+function review(item, existing) {
+  const scan = { mode: "group", result: JSON.stringify([item]) };
+  if (existing)
+    Object.assign(scan, {
+      target: existing.id,
+      targetRevision: existing.revision,
+    });
+  return render(Editor, {
+    db,
+    book: existing,
+    popup: { type: existing ? "edit" : "review", scan },
+  });
+}
+const single = {
+  title: "Nowa",
+  candidates: "0378-5955",
+  categories: ["Poradnik"],
+  categoriesInferred: true,
+};
+const photo = review(single);
+assert.match(photo, /value="0378-5955"/);
+assert.match(photo, /Wstawiono jedyną propozycję/);
+assert.match(photo, /Agent zaproponował kategorie/);
+assert.match(photo, /value="Poradnik"/);
+assert.match(
+  review({ ...single, candidates: example.candidates }, copy),
+  /value="9780306406157"/,
+);
+assert.doesNotMatch(review(single, copy), /value="(9780306406157|0378-5955)"/);
+assert.doesNotMatch(
+  review({ ...single, candidates: "0378-5955 | 9780306406157" }),
+  /Wstawiono jedyną propozycję|value="(0378-5955|9780306406157)"/,
+);
+assert.match(
+  review({ ...single, identifier: "9780306406157" }),
+  /value="9780306406157"/,
+);
+const saved = review(single, {
+  ...copy,
+  identifier: "9780140328721",
+  candidates: "",
+});
+assert.match(saved, /value="9780140328721"/);
+assert.match(saved, /value="Historia sztuki"/);
+assert.match(saved, /Proponowane kategorie/);
+assert.doesNotMatch(saved, /Wstawiono jedyną propozycję/);
+assert.match(
+  render(Editor, { db, book: copy, popup: { type: "edit" } }),
+  /value="9780306406157"/,
+);
 const offer = render(Editor, {
   db,
   book: copy,

@@ -38,6 +38,9 @@ try {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const preview = page.locator(".scan-photo img");
   const send = button("Wyślij do analizy");
+  const place = page.getByRole("combobox", {
+    name: "Miejsce zrobienia zdjęcia",
+  });
   const capture = async (selector, camera, files = photo) => {
     const chooser = page.waitForEvent("filechooser");
     await page.locator(selector).tap();
@@ -66,26 +69,34 @@ try {
   await preview.evaluate((img) => img.decode());
   assert.equal(requests.length, 0);
   await page.getByLabel("Co jest na zdjęciu?").selectOption("book");
+  assert.equal(await place.inputValue(), "");
+  await place.fill("Pokój książek");
+  await place.press("Enter");
   await send.click();
   await page.locator("dialog").waitFor({ state: "detached" });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url(), origin + "/api/scans/book");
   assert.equal(requests[0].headers()["content-type"], "image/jpeg");
+  assert.equal(
+    decodeURIComponent(requests[0].headers()["x-bookcase-photo-location"]),
+    "Pokój książek",
+  );
   assert.equal(requests[0].postDataBuffer().readUInt16BE(), 0xffd8);
   await button("Dodaj zdjęcie").tap();
+  assert.equal(await place.inputValue(), "Pokój książek");
   assert.ok(await send.isDisabled());
   await capture(".scan-photo .camera", true);
   await preview.evaluate((img) => img.decode());
+  await place.fill("Anulowane");
   await button("Anuluj").click();
+  await page.reload();
   await button("Dodaj").tap();
+  assert.equal(await place.inputValue(), "Pokój książek");
   assert.ok(await page.locator(".scan-photo .camera").isVisible());
   assert.equal(await page.locator(".cover-editor").count(), 0);
   assert.equal(await page.getByLabel("Tytuł", { exact: true }).count(), 0);
   await capture(".scan-photo .camera", true);
   await preview.evaluate((img) => img.decode());
-  const place = page.getByRole("combobox", {
-    name: "Miejsce zrobienia zdjęcia",
-  });
   await place.fill("Czytelnia");
   await place.press("Enter");
   await button("Dodaj ręcznie").tap();
@@ -113,6 +124,16 @@ try {
   assert.equal(manual.photoLocation, "Czytelnia");
   assert.ok(manual.coverData);
   assert.ok(!("photo" in manual));
+  await page.reload();
+  await capture(".shortcut", true);
+  assert.equal(await place.inputValue(), "Pokój książek");
+  await place.fill("");
+  await send.click();
+  await page.locator("dialog").waitFor({ state: "detached" });
+  assert.equal(requests[2].headers()["x-bookcase-photo-location"], "");
+  await page.reload();
+  await button("Dodaj").tap();
+  assert.equal(await place.inputValue(), "");
   scanner = false;
   await page.reload();
   await button("Dodaj").waitFor();
@@ -121,7 +142,7 @@ try {
   assert.equal(await title.count(), 0);
   await button("Dodaj ręcznie").tap();
   assert.ok(await title.isVisible());
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.deepEqual(errors, []);
   console.log(
     "Camera, preview, gallery, cancellation, JPEG submission and manual entry passed",

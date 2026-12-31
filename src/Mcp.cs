@@ -4,7 +4,7 @@ using Row = System.Collections.Generic.Dictionary<string, object?>;
 static class Mcp
 {
     static readonly string[] Versions = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
-    static readonly object Info = new { name = "bookcase", version = "0.1.0" };
+    static readonly object Info = new { name = "bookcase", version = Bookcase.Version };
     static readonly object Caps = new { tools = new { listChanged = false } };
     static object Tool(string name, string description, string key) => new
     {

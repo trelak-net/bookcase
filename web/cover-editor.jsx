@@ -117,7 +117,11 @@ export function Evidence({ value, on }) {
     <>
       {value.candidates && (
         <div className="candidates">
-          <small>Wybierz numer po sprawdzeniu na egzemplarzu</small>
+          <small>
+            {value.autoIdentifier && value.identifier === value.autoIdentifier
+              ? "Wstawiono jedyną propozycję. Sprawdź numer na egzemplarzu."
+              : "Wybierz numer po sprawdzeniu na egzemplarzu"}
+          </small>
           {value.candidates.split(" | ").map((n) => (
             <button
               type="button"

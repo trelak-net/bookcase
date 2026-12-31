@@ -71,8 +71,6 @@ sealed class Database : IDisposable
             Run("ALTER TABLE copies ADD COLUMN photo_location INTEGER REFERENCES photo_locations");
         if (Rows("SELECT 1 FROM pragma_table_info('scans') WHERE name='photo_location'").Count == 0)
             Run("ALTER TABLE scans ADD COLUMN photo_location INTEGER REFERENCES photo_locations");
-        // Uploads exist only in the server process. Review data survives restarts.
-        Run("UPDATE scans SET state='failed',lease=NULL,expires=NULL WHERE state IN ('working','waiting')");
     }
 
     public T Write<T>(Func<T> action)

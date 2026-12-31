@@ -1,6 +1,27 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { fold, Icon } from "./ui";
 
+const locationKey = "bookcase.lastPhotoLocation";
+let lastLocation = "";
+
+export function lastPhotoLocation() {
+  try {
+    return sessionStorage.getItem(locationKey) || "";
+  } catch {
+    return lastLocation;
+  }
+}
+
+export function rememberPhotoLocation(value) {
+  lastLocation = value.trim().replace(/\s+/gu, " ").normalize();
+  try {
+    if (lastLocation) sessionStorage.setItem(locationKey, lastLocation);
+    else sessionStorage.removeItem(locationKey);
+  } catch {
+    // Keep the value for this page when browser storage is disabled.
+  }
+}
+
 export function PhotoLocation({ value = "", onChange, locations = [] }) {
   const id = useId(),
     menu = useRef(null);

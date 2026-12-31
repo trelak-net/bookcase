@@ -1,5 +1,7 @@
 # Bookcase
 
+[Latest release](https://github.com/trelak-net/bookcase/releases/latest) · [Changes and upgrade instructions](CHANGELOG.md)
+
 Bookcase is a self-hosted web app for a home library. Its Polish interface lets you search books and magazines by title, author, category, series, ISBN, ISSN or borrower. Search works with or without Polish diacritics.
 
 ![Bookcase cover gallery with search and catalog filters](docs/screenshots/catalog.png)
@@ -23,6 +25,8 @@ A publication can belong to several series. Each series has its own volume numbe
 Select a title to read its description and follow the source link. Use **Edytuj** to change the categories, series, description and HTTPS source address. You can also enter these details when you add a title or review a photo.
 
 Select **Miejsce zrobienia zdjęcia** to open the list of locations. Select a name or type a new one. Bookcase saves the name when you submit the photo or save the copy. You can correct the location for the entire photo during review. Use **Edytuj** to change it for one copy later. The catalog badge shows the location. During a loan, it shows the borrower or owner.
+
+After a successful upload, the next photo in the same browser tab uses that location. Reloading the page keeps the selection. To clear it, submit a photo with an empty location.
 
 When several active copies have the same title, author and subtitle, the catalog offers **Tylko tytuły z kilkoma egzemplarzami**. Open a copy to see the other copies across all locations. Each copy keeps its own loan history.
 
@@ -60,6 +64,8 @@ The HTML file contains the catalog, covers and notes. It supports offline search
 
 ### Upgrade a catalog
 
+Check the version in the footer or in the JSON response from `/health`. Select **Co nowego?** to see the release notes for your version. Read the [upgrade steps](CHANGELOG.md) for each release since your last update. Before you stop a 0.1.0 server, wait for the worker to finish all photo jobs.
+
 Stop the service and back up the database before an upgrade. Start the new version, or run `dotnet run --project Bookcase.csproj -- --migrate` with the service stopped. Migration keeps the publication and copy IDs, identifiers, loans and pending review text. It removes the old shelf photos and shelf positions from the active database. Keep old backups and exports private. Generate a new HTML export after migration.
 
 ### Import a CSV inventory
@@ -70,7 +76,7 @@ Use Python 3.11 or later. Place the CSV file in a private directory. Use UTF-8, 
 Nr;Tytuł;Autor / twórca;Język;Rodzaj;Wydawnictwo;Podtytuł / numer;Uwagi;ISSN;ISBN-13 (propozycja);Możliwe ISBN-13 (kilka wydań);Źródła numerów
 ```
 
-`Nr` must be unique in the file. The importer records the CSV file name and skips a second import with that name. It stores a supplied ISSN on the copy. ISBN suggestions stay separate until you check the edition and save the correct identifier. The editor checks the ISBN-10, ISBN-13 or ISSN check digit.
+`Nr` must be unique in the file. The importer records the CSV file name and skips a second import with that name. It stores a supplied ISSN on the copy. The editor fills an empty identifier field when there is one ISBN suggestion. Check the edition before saving. The server checks the ISBN-10, ISBN-13 or ISSN check digit.
 
 ```sh
 python3 ops/import_csv.py ../inventory/list.csv data/books.db
@@ -122,15 +128,21 @@ Select **Dodaj ręcznie** to open the form for a single publication. **Wróć do
 
 Check the proposals and the identifiers. Select the copies to add and confirm. The review form clears the selection for possible duplicates. To add another copy, select the row and choose **Kolejny egzemplarz** under **Zapisz jako**. Use **Osobny wpis** for a different edition.
 
-The upload limit is 12 MiB. Bookcase holds each JPEG in memory until a worker takes the job or the waiting period expires after one hour. The queue holds up to 100 images and 96 MiB. The worker uses a temporary directory and removes it after recognition, including on error. Bookcase stores the job status, the selected location, the proposed details and any catalog covers for review. Only an accepted review adds copies. When you accept or delete a job, Bookcase removes its temporary covers.
+If there is one distinct ISBN or ISSN suggestion, the form fills an empty identifier field. You can change or clear it before confirmation. If the list has several numbers, compare them with your copy. A valid check digit does not identify a specific edition.
+
+If catalog categories are missing, the worker can suggest up to three Polish categories from the title, author and subtitle. The form marks these suggestions for review. You can change or remove them before you save.
+
+The upload limit is 12 MiB. Bookcase keeps up to 100 images and 96 MiB in `BOOKCASE_DATA/pending-photos`. Exclude this temporary directory from backups. Waiting photos survive service restarts and have no deadline. The server removes the JPEG when the worker confirms recognition, submits the result or reports failure. Deleting the job also removes the JPEG. The worker removes its temporary files after recognition, including on error.
+
+Bookcase stores the job status, the selected location, the proposed details and any catalog covers for review. Only an accepted review adds copies. When you accept or delete a job, Bookcase removes its temporary covers.
 
 ### Complete an existing entry
 
-Open a copy and select **Uzupełnij dane z katalogów**. Go to **Import → Sprawdź** to review the results. The form fills empty fields and shows source links. Check the description, categories, series and volume numbers. If you already have categories or series, select individual suggestions to add them to the list. Compare the suggested ISBN or ISSN with your copy before you select it. If the copy has a cover, select **Wybierz z katalogu** to try the suggested image. Use **Przywróć** to switch back before saving.
+Open a copy and select **Uzupełnij dane z katalogów**. Go to **Import → Sprawdź** to review the results. The form fills empty fields and shows source links. Check the description, categories, series and volume numbers. If you already have categories or series, select individual suggestions to add them to the list. Check the suggested ISBN or ISSN against your copy. If the copy has a cover, select **Wybierz z katalogu** to try the suggested image. Use **Przywróć** to switch back before saving.
 
 Select **Zapisz** to apply the changes. If someone changed the copy during the lookup, delete the job and start a new one. You can also delete a job to discard the suggestions.
 
-The worker has a 15-minute lease and a 13-minute recognition timeout. It searches in groups of up to six publications while time remains. If the search times out, the worker returns the available results. Submit the photo again if recognition fails or the server restarts during processing. Completed proposals remain available for review after a restart.
+The worker has a 15-minute lease and a 13-minute recognition timeout. If the lease expires while the JPEG is still in the queue, Bookcase makes the photo available for another attempt. The worker searches in groups of up to six publications while time remains. If the search times out, the worker returns the available results. Submit the photo again if recognition fails. Completed proposals remain available for review after a restart.
 
 ## MCP
 
@@ -139,6 +151,8 @@ Set a separate random `BOOKCASE_MCP_TOKEN` to enable the read-only HTTP endpoint
 The `search` tool accepts a string named `query`. The `fetch` tool accepts a copy ID as a string named `id`. It returns publication data, categories, series, the description, its source and loan status. It omits photos, locations, personal notes and borrower identities. Keep the web interface, `/api` and `/worker` on the private network.
 
 ## Code and tests
+
+Bookcase uses semantic version numbers and Git tags of the form `vMAJOR.MINOR.PATCH`. Before a release, update the version in `Bookcase.csproj`, `package.json`, `package-lock.json` and `worker/agent.py`. Add the changes and upgrade steps to `CHANGELOG.md`. The worker tests check that the versions match. Publish the release from the tested tag.
 
 - `src/schema.sql` separates publications, series, copies, loans and jobs and covers. The pair `source` and `external_id` identifies an imported copy.
 - `src/Catalog.cs` contains the catalog and loan operations. `src/Series.cs` manages series membership and shared volume counts. `src/Scans.cs` handles jobs and review. `src/Proposals.cs` checks suggestions and `src/Covers.cs` stores and serves images. `src/Mcp.cs` implements the read-only tools.

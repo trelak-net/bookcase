@@ -1,30 +1,74 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 
-// Only the waiting queue holds image bytes. Claiming a job transfers them to the worker.
-sealed class Uploads(IServiceScopeFactory scopes) : BackgroundService
+// Keep photos outside the catalog and its backups until the worker finishes recognition.
+sealed class Uploads(IServiceScopeFactory scopes, string root) : BackgroundService
 {
-    readonly Dictionary<long, byte[]> waiting = new();
+    readonly string folder = Path.Combine(root, "pending-photos");
+    string Photo(long id) => Path.Combine(folder, $"{id}.jpg");
+
+    // Queue operations use the same write transaction as the scan state change.
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
+        else Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Database>();
+        db.Write(() =>
+        {
+            db.Run("UPDATE scans SET expires=NULL WHERE state='waiting' AND expires IS NOT NULL");
+            var pending = db.Rows("""
+                SELECT id,state FROM scans WHERE state IN ('waiting','working')
+                AND NOT EXISTS (SELECT 1 FROM lookups WHERE scan=scans.id)
+                """);
+            var keep = new HashSet<string>();
+            foreach (var row in pending)
+            {
+                var id = (long)row["id"]!;
+                keep.Add(Photo(id));
+                if ((string)row["state"]! == "waiting" && !File.Exists(Photo(id)))
+                    db.Run("UPDATE scans SET state='failed' WHERE id=@p0", id);
+            }
+            foreach (var path in Directory.EnumerateFiles(folder, "*.jpg"))
+                if (long.TryParse(Path.GetFileNameWithoutExtension(path), out _) && !keep.Contains(path))
+                    File.Delete(path);
+            return Expire(db);
+        });
+        return base.StartAsync(cancellationToken);
+    }
+
     public void Add(long id, byte[] bytes)
     {
-        lock (waiting)
+        var photos = new DirectoryInfo(folder).GetFiles("*.jpg");
+        if (photos.Length >= 100 || photos.Sum(p => p.Length) + bytes.Length > 96 * 1024 * 1024)
+            throw new Invalid("Kolejka jest pełna. Spróbuj za chwilę.", 429);
+        try
         {
-            if (waiting.Count >= 100 || waiting.Values.Sum(b => b.Length) + bytes.Length > 96 * 1024 * 1024)
-                throw new Invalid("Kolejka jest pełna. Spróbuj za chwilę.", 429);
-            waiting.Add(id, bytes);
+            var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using var stream = new FileStream(Photo(id), options);
+            stream.Write(bytes);
+            stream.Flush(flushToDisk: true);
+        }
+        catch (IOException)
+        {
+            Remove(id);
+            throw new Invalid("Nie udało się zapisać zdjęcia w kolejce.", 503);
         }
     }
-    public byte[]? Take(long id)
+    public byte[]? Read(long id) => File.Exists(Photo(id)) ? File.ReadAllBytes(Photo(id)) : null;
+    public void Remove(long id) => File.Delete(Photo(id));
+
+    public int Expire(Database db)
     {
-        lock (waiting) return waiting.Remove(id, out var bytes) ? bytes : null;
-    }
-    public void Expire(Database db)
-    {
-        foreach (var row in db.Rows("""
-            UPDATE scans SET state='failed',lease=NULL,expires=NULL
-            WHERE state IN ('waiting','working') AND expires<=unixepoch() RETURNING id
-            """))
-            Take((long)row["id"]!);
+        var expired = db.Rows("SELECT id FROM scans WHERE state='working' AND expires<=unixepoch()");
+        foreach (var row in expired)
+        {
+            var id = (long)row["id"]!;
+            var state = File.Exists(Photo(id)) ? "waiting" : "failed";
+            db.Run("UPDATE scans SET state=@p1,lease=NULL,expires=NULL WHERE id=@p0", id, state);
+        }
+        return expired.Count;
     }
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -32,7 +76,8 @@ sealed class Uploads(IServiceScopeFactory scopes) : BackgroundService
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             using var scope = scopes.CreateScope();
-            Expire(scope.ServiceProvider.GetRequiredService<Database>());
+            var db = scope.ServiceProvider.GetRequiredService<Database>();
+            db.Write(() => Expire(db));
         }
     }
 }
@@ -61,7 +106,7 @@ static class Scans
             return db.Write(() =>
             {
                 var location = PhotoLocations.Resolve(db, Uri.UnescapeDataString(request.Headers["X-Bookcase-Photo-Location"].ToString()));
-                var id = db.Insert("INSERT INTO scans(mode,state,created,expires,photo_location) VALUES(@p0,'waiting',datetime('now'),unixepoch()+3600,@p1)", mode, location);
+                var id = db.Insert("INSERT INTO scans(mode,state,created,photo_location) VALUES(@p0,'waiting',datetime('now'),@p1)", mode, location);
                 uploads.Add(id, bytes);
                 return new { id };
             });
@@ -70,7 +115,7 @@ static class Scans
         {
             if (!Access.Enabled("SCAN_TOKEN")) throw new Invalid("Agent jest wyłączony.", 503);
             var copy = db.One("SELECT revision FROM copies WHERE id=@p0", id);
-            var job = db.Insert("INSERT INTO scans(mode,state,created,expires) VALUES('book','waiting',datetime('now'),unixepoch()+3600)");
+            var job = db.Insert("INSERT INTO scans(mode,state,created) VALUES('book','waiting',datetime('now'))");
             db.Run("INSERT INTO lookups(scan,copy,revision) VALUES(@p0,@p1,@p2)", job, id, copy["revision"]);
             return new { id = job };
         }));
@@ -85,7 +130,7 @@ static class Scans
                 FROM lookups q JOIN copies c ON c.id=q.copy JOIN titles t ON t.id=c.publication
                 WHERE q.scan=@p0
                 """, id).FirstOrDefault();
-            var jpeg = uploads.Take(id);
+            var jpeg = uploads.Read(id);
             if (jpeg == null && lookup == null)
             {
                 db.Run("UPDATE scans SET state='failed',expires=NULL WHERE id=@p0", id);
@@ -94,9 +139,17 @@ static class Scans
             var lease = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
             db.Run("UPDATE scans SET lease=@p0,state='working',expires=unixepoch()+900 WHERE id=@p1", lease, id);
             if (lookup != null) return Results.Ok(new { lease, id, lookup });
-            return Results.Ok(new { lease, id, mode = item["mode"], jpeg });
+            return Results.Ok(new { lease, id, mode = item["mode"], jpeg, acknowledgeRecognition = true });
         }));
-        app.MapPost("/worker/{id:long}", (long id, JsonElement b, Database db) => db.Write(() =>
+        app.MapPost("/worker/{id:long}/recognized", (long id, JsonElement b, Database db, Uploads uploads) => db.Write(() =>
+        {
+            var lease = b.Text("lease", 50, true);
+            if (db.Rows("SELECT 1 FROM scans WHERE id=@p0 AND lease=@p1 AND state='working' AND expires>=unixepoch()", id, lease).Count == 0)
+                throw new Invalid("Zlecenie wygasło.", 409);
+            uploads.Remove(id);
+            return Results.Ok();
+        }));
+        app.MapPost("/worker/{id:long}", (long id, JsonElement b, Database db, Uploads uploads) => db.Write(() =>
         {
             if (b.ValueKind != JsonValueKind.Object) throw new Invalid("Nieprawidłowy wynik.");
             var failed = b.TryGetProperty("failed", out var f) && f.ValueKind == JsonValueKind.True;
@@ -108,14 +161,15 @@ static class Scans
                 UPDATE scans SET state=@p2, result=@p3, lease=NULL, expires=NULL
                 WHERE id=@p0 AND lease=@p1 AND state='working' AND expires>=unixepoch()
                 """, id, lease, failed ? "failed" : "review", result) != 1) throw new Invalid("Zlecenie wygasło.", 409);
+            uploads.Remove(id);
             return Results.Ok();
         }));
-        app.MapDelete("/api/scans/{id:long}", (long id, Database db, Uploads uploads) =>
+        app.MapDelete("/api/scans/{id:long}", (long id, Database db, Uploads uploads) => db.Write(() =>
         {
             if (db.Run("DELETE FROM scans WHERE id=@p0", id) == 0) throw new Invalid("Brak zlecenia.", 404);
-            uploads.Take(id);
+            uploads.Remove(id);
             return Results.Ok();
-        });
+        }));
         app.MapPost("/api/scans/{id:long}/accept", (long id, JsonElement b, Database db) => db.Write(() =>
         {
             var scan = db.One("SELECT mode,state,photo_location FROM scans WHERE id=@p0", id);

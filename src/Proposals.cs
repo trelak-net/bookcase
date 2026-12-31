@@ -19,6 +19,12 @@ static class Proposals
         catch (Invalid) { return ""; }
     }
 
+    static IEnumerable<string> Categories(JsonElement row, string key) =>
+        Values(row, key).Where(x => x.ValueKind == JsonValueKind.String)
+            .Select(x => x.GetString()!.Trim())
+            .Where(x => x.Length is > 0 and <= 70 && !x.Contains(',') && !x.Any(char.IsControl))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
     // A malformed optional field from a catalog must not discard the entire photo.
     static string Optional(JsonElement row, string key, int limit)
     {
@@ -36,7 +42,13 @@ static class Proposals
         var summary = found && summaryUrl != "" ? Optional(row, "summary", 4000) : "";
         var identifier = ValidNumber(Optional(row, "identifier", 32));
         var candidates = Values(row, "identifiers").Where(x => x.ValueKind == JsonValueKind.String).Select(x => ValidNumber(x.GetString()!)).Where(n => n != "" && n != identifier).Distinct().Take(8);
-        var categories = Values(row, "categories").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim()).Where(x => x.Length is > 0 and <= 70 && !x.Contains(',') && !x.Any(char.IsControl)).Distinct(StringComparer.OrdinalIgnoreCase);
+        string[] categories = found ? Categories(row, "categories").ToArray() : [];
+        bool categoriesInferred = false;
+        if (categories.Length == 0)
+        {
+            categories = Categories(row, "inferredCategories").Take(3).ToArray();
+            categoriesInferred = categories.Length > 0;
+        }
         var series = Values(row, "series").Where(x => x.ValueKind == JsonValueKind.Object)
           .Select(x => new { name = Optional(x, "name", 150), volume = Volume(x, "volume"), total = Volume(x, "total") })
           .Where(s => s.name != "" && !(s.volume > s.total)).DistinctBy(s => s.name, StringComparer.OrdinalIgnoreCase);
@@ -51,7 +63,8 @@ static class Proposals
             subtitle = Optional(row, "subtitle", 500),
             summary,
             summaryUrl = summary != "" ? summaryUrl : "",
-            categories = categories.Where(_ => found),
+            categories,
+            categoriesInferred,
             series = series.Where(_ => found),
             candidates = found ? string.Join(" | ", candidates) : "",
             evidence = string.Join(" | ", sources),

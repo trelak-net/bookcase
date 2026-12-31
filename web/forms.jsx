@@ -12,7 +12,11 @@ import {
   titleKey,
 } from "./ui";
 import { CoverEditor, CoverSource, Evidence } from "./cover-editor";
-import { PhotoLocation } from "./photo-location";
+import {
+  PhotoLocation,
+  lastPhotoLocation,
+  rememberPhotoLocation,
+} from "./photo-location";
 import { PhotoInput } from "./photo-input";
 import { Metadata } from "./metadata";
 const empty = {
@@ -251,7 +255,7 @@ function drafts(scan, db, proposals) {
   if (!scan || scan.target) return [];
   return proposals.map((v, i) => {
     const { coverSource, ...fields } = v;
-    return {
+    return prefillNumber({
       ...empty,
       ...fields,
       kind: v.kind || "Książka",
@@ -259,7 +263,7 @@ function drafts(scan, db, proposals) {
       coverIndex: coverSource ? i + 1 : undefined,
       include: !!v.title && !same(db.books, v),
       key: i,
-    };
+    });
   });
 }
 function combine(a, b) {
@@ -267,8 +271,15 @@ function combine(a, b) {
     ...new Set([a, b].filter(Boolean).flatMap((s) => s.split(" | "))),
   ].join(" | ");
 }
+// Apply this once when the form opens so the user can clear the suggestion.
+function prefillNumber(value) {
+  if (value.identifier || !value.candidates) return value;
+  const numbers = combine(value.candidates).split(" | ");
+  if (numbers.length !== 1) return value;
+  return { ...value, identifier: numbers[0], autoIdentifier: numbers[0] };
+}
 function suggested(book, proposal) {
-  if (!proposal) return book;
+  if (!proposal) return prefillNumber(book);
   const merged = { ...book };
   for (const k of [
     "author",
@@ -297,7 +308,7 @@ function suggested(book, proposal) {
   if (!book.coverSource && proposal.coverSource) merged.coverIndex = 1;
   merged.candidates = combine(book.candidates, proposal.candidates);
   merged.evidence = combine(book.evidence, proposal.evidence);
-  return merged;
+  return prefillNumber(merged);
 }
 export function Editor({ db, book, popup, close, open, navigate, reload }) {
   const { scan } = popup;
@@ -325,7 +336,8 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
           }
         : {
             ...empty,
-            photoLocation: scan?.photoLocation || "",
+            photoLocation:
+              type === "scan" ? lastPhotoLocation() : scan?.photoLocation || "",
             direction: book?.archived ? "in" : "out",
             mode: "group",
           },
@@ -369,6 +381,7 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
           await api("/api/scans/" + v.mode, file, "POST", {
             "X-Bookcase-Photo-Location": encodeURIComponent(v.photoLocation),
           });
+          rememberPhotoLocation(v.photoLocation);
           break;
         case "review":
           await api("/api/scans/" + scan.id + "/accept", {
@@ -409,7 +422,9 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
               ? "Dane zmieniły się podczas wyszukiwania. Usuń to zlecenie i ponów wyszukiwanie."
               : proposal?.evidence
                 ? "Agent wypełnił puste pola. Sprawdź propozycje i źródła przed zapisaniem."
-                : "Brak potwierdzonych wyników. Możesz uzupełnić dane ręcznie."}
+                : proposal?.categoriesInferred
+                  ? "Brak wyników w katalogach. Sprawdź proponowane kategorie."
+                  : "Brak potwierdzonych wyników. Możesz uzupełnić dane ręcznie."}
           </p>
         )}
         <datalist id="seriesNames">
@@ -466,7 +481,7 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
           <>
             {type === "copy" && <strong>{book.title}</strong>}
             {place}
-            {field("identifier", "Potwierdzony ISBN lub ISSN", false, 32)}
+            {field("identifier", "ISBN / ISSN", false, 32)}
             {type === "edit" && <Evidence value={v} on={on} />}
           </>
         )}

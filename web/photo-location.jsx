@@ -1,19 +1,23 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { fold, Icon } from "./ui";
 
-const locationKey = "bookcase.lastPhotoLocation";
-let lastLocation = "";
+const keyFor = (user) =>
+  "bookcase.lastPhotoLocation" + (user ? "." + user.id + "." + user.home : "");
+const memory = new Map();
 
-export function lastPhotoLocation() {
+export function lastPhotoLocation(user) {
+  const locationKey = keyFor(user);
   try {
     return sessionStorage.getItem(locationKey) || "";
   } catch {
-    return lastLocation;
+    return memory.get(locationKey) || "";
   }
 }
 
-export function rememberPhotoLocation(value) {
-  lastLocation = value.trim().replace(/\s+/gu, " ").normalize();
+export function rememberPhotoLocation(value, user) {
+  const locationKey = keyFor(user);
+  const lastLocation = value.trim().replace(/\s+/gu, " ").normalize();
+  memory.set(locationKey, lastLocation);
   try {
     if (lastLocation) sessionStorage.setItem(locationKey, lastLocation);
     else sessionStorage.removeItem(locationKey);
@@ -22,7 +26,7 @@ export function rememberPhotoLocation(value) {
   }
 }
 
-export function PhotoLocation({ value = "", onChange, locations = [] }) {
+export function PhotoLocation({ shelf, value = "", onChange, locations = [] }) {
   const id = useId(),
     menu = useRef(null);
   const [open, setOpen] = useState(false),
@@ -79,7 +83,9 @@ export function PhotoLocation({ value = "", onChange, locations = [] }) {
   }
   return (
     <div className="photo-place">
-      <label htmlFor={id}>Miejsce zrobienia zdjęcia</label>
+      <label htmlFor={id}>
+        {shelf ? "Półka" : "Miejsce zrobienia zdjęcia"}
+      </label>
       <div className="place-input">
         <input
           id={id}

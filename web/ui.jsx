@@ -113,6 +113,7 @@ export function filterBooks(
     return tokens.every((t) => key.includes(t));
   });
 }
+let accountId;
 export async function api(
   url,
   body,
@@ -123,6 +124,7 @@ export async function api(
     method,
     headers: {
       "X-Bookcase": "1",
+      ...(accountId ? { "X-Bookcase-User": String(accountId) } : {}),
       ...headers,
       ...(body
         ? {
@@ -140,10 +142,17 @@ export async function api(
   } catch {
     throw new Error("Nie udało się odczytać odpowiedzi serwera.");
   }
-  if (!r.ok) throw new Error(data?.error || "Nie udało się zapisać danych.");
+  if (r.status === 401 && accountId) location.reload();
+  if (!r.ok)
+    throw Object.assign(
+      new Error(data?.error || "Nie udało się zapisać danych."),
+      { status: r.status },
+    );
+  if (url === "/api/catalog") accountId = data.user?.id;
   return data;
 }
 export function status(b) {
+  if (b.permission) return b.photoLocation + " · " + b.sharedBy;
   return b.archived
     ? "Oddana właścicielowi"
     : b.direction === "out"

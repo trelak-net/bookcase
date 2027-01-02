@@ -35,7 +35,12 @@ public static class Bookcase
         var root = Path.GetFullPath(Environment.GetEnvironmentVariable("BOOKCASE_DATA") ?? "data");
         Directory.CreateDirectory(root);
         var path = Path.Combine(root, "books.db");
-        using (var startup = new Database(path)) startup.Initialize();
+        Authentik.Configure(builder);
+        using (var startup = new Database(path))
+        {
+            startup.Initialize();
+            Authentik.Initialize(startup);
+        }
         builder.Services.AddScoped(_ => new Database(path));
         builder.Services.AddSingleton(sp => new Uploads(sp.GetRequiredService<IServiceScopeFactory>(), root));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Uploads>());
@@ -47,6 +52,7 @@ public static class Bookcase
         });
         configure?.Invoke(builder);
         var app = builder.Build();
+        app.UseRouting();
         app.Use(async (ctx, next) =>
         {
             var req = ctx.Request;
@@ -62,10 +68,21 @@ public static class Bookcase
                 if (req.Headers.Origin.Count > 0 && (!Uri.TryCreate(req.Headers.Origin.ToString(), UriKind.Absolute, out var origin)
                    || origin.Authority != req.Host.Value || origin.Scheme is not ("http" or "https")))
                     throw new Invalid("Nieznane źródło żądania.", 403);
-                if (req.Path.StartsWithSegments("/mcp")) Access.Token(req, "MCP_TOKEN");
+                if (req.Path.StartsWithSegments("/mcp")) Mcp.Authenticate(req, ctx.RequestServices.GetRequiredService<Database>());
                 else if (req.Path.StartsWithSegments("/worker")) Access.Token(req, "SCAN_TOKEN");
                 else if (req.Method is not ("GET" or "HEAD") && req.Headers["X-Bookcase"] != "1")
                     throw new Invalid("Nieprawidłowe żądanie.", 403);
+                if (req.Path.StartsWithSegments("/api") && ctx.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAllowAnonymous>() == null)
+                {
+                    var db = ctx.RequestServices.GetRequiredService<Database>();
+                    if (db.AccountsEnabled)
+                    {
+                        Accounts.RequireSession(ctx, db);
+                        if (req.Headers.TryGetValue("X-Bookcase-User", out var user) && user != db.Viewer.ToString())
+                            throw new Invalid("Zmieniono konto. Odśwież stronę.", 401);
+                    }
+                    else if (req.Path.StartsWithSegments("/api/me")) throw new Invalid("Konta są wyłączone.", 404);
+                }
                 await next();
             }
             catch (Exception ex) when (ex is Invalid or SqliteException or JsonException or BadHttpRequestException)
@@ -81,9 +98,11 @@ public static class Bookcase
                 await ctx.Response.WriteAsJsonAsync(new { error = err.Message });
             }
         });
+        if (Authentik.Enabled) app.UseAuthentication();
         app.UseDefaultFiles();
         app.UseStaticFiles();
         app.MapGet("/health", () => new { ok = true, version = Version });
+        Accounts.Map(app);
         Catalog.Map(app);
         Covers.Map(app);
         Loans.Map(app);

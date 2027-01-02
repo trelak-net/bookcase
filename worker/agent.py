@@ -14,7 +14,7 @@ from pathlib import Path
 
 from enrich import CATEGORY_RULE, TEXT, enrich, many
 
-VERSION = "0.3.0-dev.1"
+VERSION = "0.4.0-dev.1"
 FIELDS = ["title", "author", "language", "kind", "identifier", "publisher", "subtitle"]
 PROPS = {key: TEXT for key in FIELDS}
 PROPS["inferredCategories"] = many(TEXT)

@@ -12,6 +12,14 @@ sealed class Invalid(string message, int status = 400) : Exception(message)
 sealed class Database : IDisposable
 {
     readonly SqliteConnection connection;
+    // The open catalog uses household 1. Authenticated requests set both IDs from server-side records.
+    public long Home { get; set; } = 1;
+    public long Viewer { get; set; }
+    public string? Session { get; set; }
+    public bool AccountsEnabled => Rows("SELECT 1 FROM authentication").Count > 0;
+    public void OwnCopy(long id) => One("""
+        SELECT c.id FROM copies c JOIN titles t ON t.id=c.publication WHERE c.id=@p0 AND t.home=@home
+        """, id);
     SqliteTransaction? transaction;
     public Database(string path)
     {
@@ -73,6 +81,36 @@ sealed class Database : IDisposable
             Run("ALTER TABLE scans ADD COLUMN photo_location INTEGER REFERENCES photo_locations");
         if (Rows("SELECT 1 FROM pragma_table_info('scans') WHERE name='review_revision'").Count == 0)
             Run("ALTER TABLE scans ADD COLUMN review_revision INTEGER NOT NULL DEFAULT 1");
+        if (Rows("SELECT 1 FROM pragma_table_info('titles') WHERE name='home'").Count == 0)
+        {
+            // Replace the two global name constraints. Keep all existing foreign keys and scan IDs.
+            Run("PRAGMA foreign_keys=OFF");
+            try
+            {
+                Write(() =>
+                {
+                    if (Rows("SELECT 1 FROM pragma_table_info('scans') WHERE name='home'").Count == 0)
+                        Run("ALTER TABLE scans ADD COLUMN home INTEGER NOT NULL DEFAULT 1 REFERENCES households");
+                    Run("""
+                        ALTER TABLE titles ADD COLUMN home INTEGER NOT NULL DEFAULT 1 REFERENCES households;
+                        CREATE TEMP TABLE old_places AS SELECT id,name,name_key FROM photo_locations;
+                        CREATE TEMP TABLE old_series AS SELECT id,name,name_key,total FROM series;
+                        DROP TABLE photo_locations;
+                        DROP TABLE series;
+                        """);
+                    Run(sql);
+                    Run("""
+                        INSERT INTO photo_locations(id,name,name_key) SELECT * FROM old_places;
+                        INSERT INTO series(id,name,name_key,total) SELECT * FROM old_series;
+                        DROP TABLE old_places;
+                        DROP TABLE old_series;
+                        """);
+                    if (Rows("PRAGMA foreign_key_check").Count > 0) throw new InvalidOperationException("Household migration failed.");
+                    return 0;
+                });
+            }
+            finally { Run("PRAGMA foreign_keys=ON"); }
+        }
     }
 
     public T Write<T>(Func<T> action)
@@ -93,6 +131,8 @@ sealed class Database : IDisposable
         var cmd = connection.CreateCommand();
         cmd.Transaction = transaction;
         cmd.CommandText = sql;
+        if (sql.Contains("@home")) cmd.Parameters.AddWithValue("@home", Home);
+        if (sql.Contains("@viewer")) cmd.Parameters.AddWithValue("@viewer", Viewer);
         for (int i = 0; i < values.Length; i++)
             cmd.Parameters.AddWithValue($"@p{i}", values[i] ?? DBNull.Value);
         return cmd;

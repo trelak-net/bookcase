@@ -384,7 +384,9 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
         : {
             ...empty,
             photoLocation:
-              type === "scan" ? lastPhotoLocation() : scan?.photoLocation || "",
+              type === "scan"
+                ? lastPhotoLocation(db.user)
+                : scan?.photoLocation || "",
             direction: book?.archived ? "in" : "out",
             mode: "group",
           },
@@ -403,6 +405,7 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
   );
   const place = (
     <PhotoLocation
+      shelf={!!db.user}
       locations={db.photoLocations}
       value={v.photoLocation}
       onChange={(photoLocation) => on({ ...v, photoLocation })}
@@ -443,7 +446,7 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
           await api("/api/scans/" + v.mode, file, "POST", {
             "X-Bookcase-Photo-Location": encodeURIComponent(v.photoLocation),
           });
-          rememberPhotoLocation(v.photoLocation);
+          rememberPhotoLocation(v.photoLocation, db.user);
           break;
         case "review":
           await api("/api/scans/" + scan.id + (defer ? "/defer" : "/accept"), {
@@ -539,13 +542,13 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
             {field("publisher", "Wydawnictwo")}
             {field("subtitle", "Podtytuł lub numer czasopisma", false, 500)}
             <Metadata books={db.books} value={v} on={on} proposal={proposal} />
-            {field("notes", "Uwagi", false, 2000)}
+            {!book?.permission && field("notes", "Uwagi", false, 2000)}
           </>
         )}
         {["add", "edit", "copy"].includes(type) && (
           <>
             {type === "copy" && <strong>{book.title}</strong>}
-            {place}
+            {!book?.permission && place}
             {field("identifier", "ISBN / ISSN", false, 32)}
             {type === "edit" && <Evidence value={v} on={on} />}
           </>
@@ -850,11 +853,11 @@ export function Details({
     [err, fail] = useState("");
   const { save, busy, message } = useSaving();
   useEffect(() => {
-    if (!offline)
+    if (!offline && !b.permission)
       api("/api/books/" + b.id + "/history")
         .then(set)
         .catch((e) => fail(e.message));
-  }, [b.id, b.revision]);
+  }, [b.id, b.revision, b.permission]);
   const openLoan = history.find((l) => !l.returned);
   return (
     <Dialog title={b.title} close={close} detail>
@@ -910,33 +913,42 @@ export function Details({
             )}
           </section>
         )}
-        {!offline && (
+        {b.permission && (
+          <small>
+            Udostępniono ·{" "}
+            {b.permission === "read"
+              ? "Tylko odczyt"
+              : "Możesz edytować dane tego egzemplarza."}
+          </small>
+        )}
+        {!offline && b.permission !== "read" && (
           <div className="actions">
-            {b.direction ? (
-              <button
-                className="primary"
-                disabled={busy || !openLoan}
-                onClick={() =>
-                  save(async () => {
-                    await api("/api/books/" + b.id + "/return", {
-                      loan: openLoan.id,
-                    });
-                    await reload();
-                  })
-                }
-              >
-                <Icon name="check" />
-                Zarejestruj zwrot
-              </button>
-            ) : (
-              <button
-                className="primary"
-                onClick={() => show({ type: "loan", id: b.id })}
-              >
-                <Icon name="swap" />
-                Wypożycz
-              </button>
-            )}
+            {!b.permission &&
+              (b.direction ? (
+                <button
+                  className="primary"
+                  disabled={busy || !openLoan}
+                  onClick={() =>
+                    save(async () => {
+                      await api("/api/books/" + b.id + "/return", {
+                        loan: openLoan.id,
+                      });
+                      await reload();
+                    })
+                  }
+                >
+                  <Icon name="check" />
+                  Zarejestruj zwrot
+                </button>
+              ) : (
+                <button
+                  className="primary"
+                  onClick={() => show({ type: "loan", id: b.id })}
+                >
+                  <Icon name="swap" />
+                  Wypożycz
+                </button>
+              ))}
             <button
               className="secondary"
               onClick={() => show({ type: "edit", id: b.id })}
@@ -944,18 +956,20 @@ export function Details({
               <Icon name="edit" />
               Edytuj
             </button>
-            <button
-              aria-label="Dodaj egzemplarz"
-              title="Dodaj egzemplarz"
-              onClick={() => show({ type: "copy", id: b.id })}
-            >
-              <Icon name="add" />
-              Egzemplarz
-            </button>
+            {!b.permission && (
+              <button
+                aria-label="Dodaj egzemplarz"
+                title="Dodaj egzemplarz"
+                onClick={() => show({ type: "copy", id: b.id })}
+              >
+                <Icon name="add" />
+                Egzemplarz
+              </button>
+            )}
           </div>
         )}
         {message || err}
-        {!offline && db.scanner && (
+        {!offline && !b.permission && db.scanner && (
           <button
             className="enrich"
             disabled={busy}
@@ -978,7 +992,7 @@ export function Details({
         )}
         <dl>
           {[
-            ["Miejsce zdjęcia", b.photoLocation],
+            [db.user ? "Półka" : "Miejsce zdjęcia", b.photoLocation],
             ["Rodzaj", b.kind],
             ["Język", b.language],
             ["Wydawca", b.publisher],
@@ -1008,7 +1022,7 @@ export function Details({
               </a>
             ))}
         </div>
-        {history.length > 0 && (
+        {!b.permission && history.length > 0 && (
           <>
             <h3>Historia wypożyczeń</h3>
             {history.map((l) => (

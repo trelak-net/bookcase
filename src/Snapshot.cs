@@ -8,6 +8,8 @@ static class Snapshot
         var path = Path.Combine(root, "books.db");
         if (!File.Exists(path)) throw new FileNotFoundException("Missing database", path);
         using var db = new Database(path);
+        db.Initialize();
+        if (db.AccountsEnabled) throw new InvalidOperationException("The offline export requires a single open catalog.");
         var books = Catalog.Books(db);
         foreach (var b in books)
         {

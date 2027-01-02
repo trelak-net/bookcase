@@ -15,6 +15,8 @@ def load(csv_file, database):
     source = "csv:" + csv_file.name
     with db, csv_file.open(encoding="utf-8-sig", newline="") as stream:
         db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM authentication").fetchone():
+            raise SystemExit("Import CSV files before you enable authentik.")
         if db.execute("SELECT 1 FROM imports WHERE source=?", (source,)).fetchone():
             print("Already imported")
             return

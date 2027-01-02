@@ -13,6 +13,34 @@ static class Mcp
         annotations = new { readOnlyHint = true, openWorldHint = false },
         inputSchema = new { type = "object", properties = new Row { [key] = new { type = "string" } }, required = new[] { key }, additionalProperties = false }
     };
+    public static void Authenticate(HttpRequest request, Database db)
+    {
+        if (!db.AccountsEnabled) { Access.Token(request, "MCP_TOKEN"); return; }
+        var header = request.Headers.Authorization.ToString();
+        if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) || header.Length != 71)
+            throw new Invalid("Wymagany osobisty klucz MCP.", 401);
+        var account = db.Rows("""
+            SELECT a.id,a.home FROM mcp_keys k JOIN accounts a ON a.id=k.account
+            WHERE k.token=@p0
+            """, Accounts.Hash(header[7..])).SingleOrDefault() ?? throw new Invalid("Nieaktywny klucz MCP.", 401);
+        db.Viewer = (long)account["id"]!;
+        db.Home = (long)account["home"]!;
+    }
+
+    public static void MapKeys(RouteGroupBuilder me)
+    {
+        me.MapPost("/keys", (Database db, JsonElement b) => db.Write(() =>
+        {
+            var key = Accounts.Secret();
+            var id = db.Insert("INSERT INTO mcp_keys(account,name,token) VALUES(@viewer,@p0,@p1)", b.Text("name", 64, true), Accounts.Hash(key));
+            return new { id, token = key };
+        }));
+        me.MapDelete("/keys/{id:long}", (long id, Database db) =>
+        {
+            if (db.Run("DELETE FROM mcp_keys WHERE id=@p0 AND account=@viewer", id) != 1) throw new Invalid("Brak klucza.", 404);
+            return Results.Ok();
+        });
+    }
     public static void Map(WebApplication app)
     {
         app.MapPost("/mcp", (Database db, JsonElement msg) => Handle(db, msg));
@@ -71,8 +99,8 @@ static class Mcp
             return new { results };
         }
         if (name != "fetch" || !long.TryParse(input.Text("id"), out var copy)) throw new Invalid("Invalid tool or ID");
-        var book = db.One(Catalog.View + " WHERE c.id=@p0", copy);
-        string status = book["direction"] switch { "out" => "Wypożyczona", "in" => "Pożyczona od kogoś", _ when (long)book["archived"]! == 1 => "Oddana właścicielowi", _ => "W bibliotece" };
+        var book = db.One(Catalog.View + " AND c.id=@p0", copy);
+        string status = book["permission"] != null ? "Udostępniona" : book["direction"] switch { "out" => "Wypożyczona", "in" => "Pożyczona od kogoś", _ when (long)book["archived"]! == 1 => "Oddana właścicielowi", _ => "W bibliotece" };
         return new
         {
             id = copy.ToString(),

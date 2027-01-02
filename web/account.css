@@ -1,0 +1,263 @@
+.signin,
+.settings section,
+.account-panel {
+  background: #fffefa;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: clamp(18px, 3vw, 34px);
+}
+.signin {
+  width: min(92%, 420px);
+  margin: 12vh auto 0;
+  display: grid;
+  gap: 20px;
+  justify-items: center;
+  text-align: center;
+  box-shadow: 0 12px 40px #18352d09;
+}
+.signin h1 {
+  font-size: 42px;
+}
+.signin form {
+  width: 100%;
+}
+.account-menu {
+  position: relative;
+  display: grid;
+  align-items: center;
+}
+.account-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  z-index: 10;
+  min-width: 232px;
+  box-shadow: 0 6px 24px #2134291c;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 12px;
+  padding: 15px;
+  overflow-wrap: anywhere;
+}
+.account-panel small {
+  margin-bottom: 10px;
+  color: var(--muted);
+}
+.account-panel button {
+  justify-content: flex-start;
+  padding: 11px 6px;
+  border-top: 1px solid var(--border);
+}
+.account-panel button:hover {
+  background: var(--pale);
+}
+.avatar {
+  --size: 41px;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--green);
+  background: var(--pale);
+  font-weight: 730;
+  font-size: calc(var(--size) * 0.38);
+  flex-shrink: 0;
+}
+.avatar img,
+.avatar svg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  max-width: 1100px;
+}
+.settings > div,
+.settings section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+.settings h2 {
+  font-size: 27px;
+}
+.settings p,
+.signin p {
+  color: var(--muted);
+}
+.settings code {
+  user-select: all;
+  display: block;
+  font-size: 14px;
+  background: var(--pale);
+  color: var(--green);
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.settings small {
+  color: var(--muted);
+  display: block;
+}
+.settings details {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.settings summary {
+  color: var(--green);
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 14px;
+  padding-block: 4px;
+}
+.settings details[open] > * + *,
+.settings .notice > * + * {
+  margin-top: 16px;
+}
+.settings .danger {
+  color: #932917;
+}
+fieldset.controls {
+  padding: 0;
+  border: none;
+  gap: 15px;
+}
+.setting-row,
+.identity,
+.shelf-row > button,
+.collection-scope {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.identity .avatar {
+  --size: 52px;
+}
+.setting-row,
+.shelf-row > button {
+  width: 100%;
+  justify-content: space-between;
+}
+.shelf-row > button {
+  font-size: 17px;
+}
+.shelf-row strong {
+  flex: 1;
+}
+.shelf-row details {
+  border: 0;
+  padding: 6px 0 0 30px;
+}
+.shelf-row details form + form {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.shelf-row {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 14px;
+}
+.avatars legend {
+  font-weight: 600;
+  font-size: 14px;
+}
+.avatars .inline {
+  flex-wrap: wrap;
+}
+.avatars .file-button {
+  min-height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.avatars [aria-pressed="true"] {
+  background: var(--pale);
+  box-shadow: 0 0 0 1.5px var(--green);
+}
+.portrait-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.portrait-list button {
+  border-radius: 8px;
+  flex-direction: column;
+  text-align: center;
+  font-size: 12px;
+  padding: 8px 0;
+  justify-content: start;
+}
+.portrait-list .avatar {
+  --size: 52px;
+}
+.collection-scope {
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+  color: var(--green);
+}
+.collection-scope select {
+  max-width: calc(100% - 32px);
+  border: 0;
+  background: transparent;
+  font-weight: 650;
+  cursor: pointer;
+}
+.collection-scope button {
+  margin-left: auto;
+}
+@media (max-width: 900px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .top:has(.account-menu) .wrap {
+    gap: 8px;
+  }
+  .top:has(.account-menu) nav {
+    gap: 10px;
+  }
+  .top:has(.account-menu) .logo {
+    font-size: 24px;
+  }
+}
+@media (max-width: 540px) {
+  .shelf-row details {
+    padding-left: 0;
+  }
+  .portrait-list .avatar {
+    --size: 43px;
+  }
+  .avatars {
+    padding: 9px;
+  }
+  .collection-scope {
+    gap: 6px;
+  }
+  .top:has(.account-menu) .add-book > span {
+    display: none;
+  }
+  .top:has(.account-menu) .add-book {
+    padding: 0;
+    width: 42px;
+  }
+  .top:has(.account-menu) .logo {
+    font-size: 22px;
+  }
+  .top:has(.account-menu) .logo svg {
+    width: 26px;
+  }
+  .account-menu .avatar {
+    --size: 37px;
+  }
+}
+@media (max-width: 374px) {
+  .portrait-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

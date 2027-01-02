@@ -14,6 +14,10 @@ Bookcase is a self-hosted web app for a home library. Its Polish interface lets 
 
 The screenshots use fictional records and illustrations created for this demo.
 
+## Household libraries
+
+For separate household catalogs, [configure authentik](docs/accounts.md). The `bookcase_household` attribute determines which library each member can manage. Members can share individual shelves with specific readers in other households. **Mój profil** contains the display name, avatar, sharing identifier and personal MCP keys.
+
 ## Browse the catalog
 
 Open **Katalog**. Use the buttons next to the sort order to switch between the cover gallery and the list. The browser remembers the view. Press `/` to go to the search field.
@@ -60,7 +64,7 @@ sqlite3 data/books.db ".backup '../library-backup.db'"
 dotnet run --project Bookcase.csproj -- --snapshot ../Bookcase.html
 ```
 
-The HTML file contains the catalog, covers and notes. It supports offline search and navigation. The export omits the scan queue, loan history, borrower names and dates from the loan records. Run the export again to include later changes.
+The offline export and CSV import apply to the single open catalog. The HTML file contains the catalog, covers and notes. It supports offline search and navigation. The export omits the scan queue, loan history, borrower names and dates from the loan records. Run the export again to include later changes.
 
 ### Upgrade a catalog
 
@@ -84,7 +88,7 @@ python3 ops/import_csv.py ../inventory/list.csv data/books.db
 
 ## Private network
 
-The web interface has a shared catalog. Everyone with network access to the application can read and change it, including loan records. Use a trusted network. The default process listens on IPv4 loopback. `BOOKCASE_PORT` defaults to 7158.
+The default installation uses one shared catalog. In this mode, everyone with network access to the application can read and change it, including loan records. Use a trusted network. The default process listens on IPv4 loopback. `BOOKCASE_PORT` defaults to 7158.
 
 For Docker, use a private reverse proxy on the same Docker network. Create a separate deployment directory. From the repository root, run the following commands.
 
@@ -152,7 +156,7 @@ The worker has a 15-minute lease and a 13-minute recognition timeout. If the lea
 
 ## MCP
 
-Set a separate random `BOOKCASE_MCP_TOKEN` to enable the read-only HTTP endpoint at `/mcp`. Each token needs at least 32 characters. A missing or shorter token disables its corresponding endpoint. The server rejects identical active tokens. Use the HTTP header `Authorization: Bearer <token>`.
+With authentik, use [personal MCP keys](docs/accounts.md#personal-mcp-keys). For a single open catalog, set a separate random `BOOKCASE_MCP_TOKEN` to enable the read-only HTTP endpoint at `/mcp`. Each token needs at least 32 characters. A missing or shorter token disables its corresponding endpoint. The server rejects identical active tokens. Use the HTTP header `Authorization: Bearer <token>`.
 
 The `search` tool accepts a string named `query`. The `fetch` tool accepts a copy ID as a string named `id`. It returns publication data, categories, series, the description, its source and loan status. It omits photos, locations, personal notes and borrower identities. Keep the web interface, `/api` and `/worker` on the private network.
 
@@ -173,7 +177,7 @@ python3 tests/worker.py
 npm test
 ```
 
-To test an export, run `npm test -- ../Bookcase.html`. With Playwright Chromium installed, run `node tests/browser.mjs ../Bookcase.html` to check navigation at mobile and desktop widths. Run `node tests/camera.mjs` to test photo selection, preview and submission with a simulated camera file. After the API tests, run `node tests/review.mjs` to check the review and resume workflow with a temporary local server.
+To test an export, run `npm test -- ../Bookcase.html`. With Playwright Chromium installed, run `node tests/browser.mjs ../Bookcase.html` to check navigation at mobile and desktop widths. Run `node tests/camera.mjs` to test photo selection, preview and submission with a simulated camera file. After the API tests, run `node tests/review.mjs` to check the review and resume workflow with a temporary local server. Run `node tests/accounts.mjs` to check the profile, shelf sharing and MCP key controls in Chromium.
 
 ## License
 

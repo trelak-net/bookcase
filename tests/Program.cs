@@ -358,6 +358,7 @@ try
     cmd.CommandText = "SELECT seq FROM sqlite_sequence WHERE name='scans'";
     Check((long)cmd.ExecuteScalar()! == 15, "Keep the scan sequence");
     await migrated.StopAsync();
+    await AccountTests.Run(Directory.CreateDirectory(Path.Combine(root, "accounts")).FullName, Check, scanToken, mcpToken);
     Console.WriteLine($"{checks} checks passed");
 }
 finally { Directory.Delete(root, true); }

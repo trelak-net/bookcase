@@ -102,7 +102,7 @@ static class Scans
         app.MapGet("/api/scans/{id:long}/photo", (long id, Database db, Uploads uploads, HttpResponse response) =>
         {
             db.One("""
-                SELECT id FROM scans WHERE id=@p0 AND state='review'
+                SELECT id FROM scans WHERE id=@p0 AND home=@home AND state='review'
                 AND NOT EXISTS (SELECT 1 FROM lookups WHERE scan=scans.id)
                 """, id);
             response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
@@ -121,7 +121,7 @@ static class Scans
             return db.Write(() =>
             {
                 var location = PhotoLocations.Resolve(db, Uri.UnescapeDataString(request.Headers["X-Bookcase-Photo-Location"].ToString()));
-                var id = db.Insert("INSERT INTO scans(mode,state,created,photo_location) VALUES(@p0,'waiting',datetime('now'),@p1)", mode, location);
+                var id = db.Insert("INSERT INTO scans(home,mode,state,created,photo_location) VALUES(@home,@p0,'waiting',datetime('now'),@p1)", mode, location);
                 uploads.Add(id, bytes);
                 return new { id };
             });
@@ -129,8 +129,9 @@ static class Scans
         app.MapPost("/api/books/{id:long}/enrich", (long id, Database db) => db.Write(() =>
         {
             if (!Access.Enabled("SCAN_TOKEN")) throw new Invalid("Agent jest wyłączony.", 503);
+            db.OwnCopy(id);
             var copy = db.One("SELECT revision FROM copies WHERE id=@p0", id);
-            var job = db.Insert("INSERT INTO scans(mode,state,created) VALUES('book','waiting',datetime('now'))");
+            var job = db.Insert("INSERT INTO scans(home,mode,state,created) VALUES(@home,'book','waiting',datetime('now'))");
             db.Run("INSERT INTO lookups(scan,copy,revision) VALUES(@p0,@p1,@p2)", job, id, copy["revision"]);
             return new { id = job };
         }));
@@ -183,9 +184,9 @@ static class Scans
         {
             db.Write(() =>
             {
-                var scan = db.One("SELECT review_revision FROM scans WHERE id=@p0", id);
+                var scan = db.One("SELECT review_revision FROM scans WHERE id=@p0 AND home=@home", id);
                 Reviews.CheckRevision((long)scan["review_revision"]!, reviewRevision ?? 1);
-                return db.Run("DELETE FROM scans WHERE id=@p0", id);
+                return db.Run("DELETE FROM scans WHERE id=@p0 AND home=@home", id);
             });
             uploads.Remove(id);
             return Results.Ok();
@@ -207,7 +208,7 @@ static class Scans
     {
         db.Write(() =>
         {
-            var scan = db.One("SELECT mode,state,photo_location,review_revision,result FROM scans WHERE id=@p0", id);
+            var scan = db.One("SELECT mode,state,photo_location,review_revision,result FROM scans WHERE id=@p0 AND home=@home", id);
             if ((string)scan["state"]! != "review") throw new Invalid("Zlecenie jest niedostępne.", 409);
             var items = Items(b);
             Reviews.CheckRevision((long)scan["review_revision"]!, b.TryGetProperty("reviewRevision", out _) ? b.Number("reviewRevision") : 1);
@@ -219,14 +220,14 @@ static class Scans
                 if (defer) throw new Invalid("Możesz odłożyć tylko import ze zdjęcia.");
                 if (items[0].Number("revision") != (long)lookup["revision"]!) throw new Invalid("Egzemplarz zmienił się. Ponów wyszukiwanie.", 409);
                 Catalog.Edit(db, (long)lookup["copy"]!, items[0], id);
-                return db.Run("DELETE FROM scans WHERE id=@p0", id);
+                return db.Run("DELETE FROM scans WHERE id=@p0 AND home=@home", id);
             }
             var location = b.TryGetProperty("photoLocation", out _)
                 ? PhotoLocations.Resolve(db, b.Text("photoLocation", 100))
                 : (long?)scan["photo_location"];
             if (defer) return Reviews.Defer(db, id, location, (string)scan["result"]!, items);
             foreach (var item in items.EnumerateArray()) Catalog.Create(db, item, "photo", location, id);
-            return db.Run("DELETE FROM scans WHERE id=@p0", id);
+            return db.Run("DELETE FROM scans WHERE id=@p0 AND home=@home", id);
         });
     }
 }

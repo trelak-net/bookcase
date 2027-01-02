@@ -1,6 +1,12 @@
 # Bookcase release history
 
-## [0.3.0-dev.1] - Development
+## [0.4.0-dev.1] - Development
+
+- Enable optional authentik sign-in and assign each profile to one household with `bookcase_household`. All members manage the same library. Each household has its own locations, series, loans and imports.
+- Share a shelf with a specific reader in another household. Select read or edit access. Filter the catalog by household or shelf.
+- Change the profile name and avatar, end sessions or delete the profile. Create and revoke personal read-only MCP keys.
+
+### Changes from 0.3.0-dev.1
 
 - Open and enlarge the import photo while checking a book. Close the preview to return to the same part of the form.
 - Select **Zatwierdź i odłóż** to add the selected copies and keep the remaining entries for later. The review keeps corrections, covers, the photo and its location. Select **Wróć do importu** in **Import** to continue.
@@ -9,7 +15,7 @@
 
 ### Upgrade from 0.2.0
 
-Back up SQLite before the upgrade. Keep the existing data directory. On startup, the server adds a revision number to each import. Update the server and web assets together, then reload the page. Older reviews support partial imports even if the previous server already removed the photo.
+Back up SQLite before the upgrade. Keep the existing data directory. On startup, the server adds import revisions and household ownership to existing records. The default installation keeps the open catalog. Before enabling sign-in, follow the [authentik setup and migration steps](docs/accounts.md). Replace any shared MCP token with a personal key. Update the server and web assets together, then reload the page. Older reviews support partial imports even if the previous server already removed the photo.
 
 ## [0.2.0] - 2026-12-31
 
@@ -41,6 +47,6 @@ This tag identifies the last revision before the first published release.
 - Review catalog descriptions, covers, series and possible identifiers. Add a personal cover photo.
 - Use the read-only MCP search and retrieval tools.
 
-[0.3.0-dev.1]: https://github.com/trelak-net/bookcase/compare/v0.2.0...develop
+[0.4.0-dev.1]: https://github.com/trelak-net/bookcase/compare/v0.2.0...develop
 [0.2.0]: https://github.com/trelak-net/bookcase/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/trelak-net/bookcase/tree/v0.1.0

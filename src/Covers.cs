@@ -2,7 +2,7 @@ using System.Text.Json;
 
 static class Covers
 {
-    static string Mime(byte[] bytes)
+    internal static string Mime(byte[] bytes)
     {
         if (bytes.Length is < 32 or > 1500000) throw new Invalid("Okładka może mieć do 1,5 MB.");
         var span = bytes.AsSpan();
@@ -50,8 +50,12 @@ static class Covers
     }
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/books/{id:long}/cover", (long id, Database db) => Image(db.One("SELECT image FROM covers WHERE copy=@p0", id)));
-        app.MapGet("/api/scans/{id:long}/cover/{index:int}", (long id, int index, Database db) => Image(db.One("SELECT image FROM scan_covers WHERE scan=@p0 AND item=@p1", id, index)));
+        app.MapGet("/api/books/{id:long}/cover", (long id, Database db) => Image(db.One("""
+            SELECT art.image FROM covers art JOIN copies c ON c.id=art.copy JOIN titles t ON t.id=c.publication
+            LEFT JOIN shelf_shares g ON g.shelf=c.photo_location AND g.account=@viewer
+            WHERE c.id=@p0 AND (t.home=@home OR g.account IS NOT NULL)
+            """, id)));
+        app.MapGet("/api/scans/{id:long}/cover/{index:int}", (long id, int index, Database db) => Image(db.One("SELECT image FROM scan_covers JOIN scans ON scans.id=scan WHERE scan=@p0 AND item=@p1 AND home=@home", id, index)));
     }
     public static string Inline(Database db, long id)
     {

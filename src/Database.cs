@@ -71,6 +71,8 @@ sealed class Database : IDisposable
             Run("ALTER TABLE copies ADD COLUMN photo_location INTEGER REFERENCES photo_locations");
         if (Rows("SELECT 1 FROM pragma_table_info('scans') WHERE name='photo_location'").Count == 0)
             Run("ALTER TABLE scans ADD COLUMN photo_location INTEGER REFERENCES photo_locations");
+        if (Rows("SELECT 1 FROM pragma_table_info('scans') WHERE name='review_revision'").Count == 0)
+            Run("ALTER TABLE scans ADD COLUMN review_revision INTEGER NOT NULL DEFAULT 1");
     }
 
     public T Write<T>(Func<T> action)

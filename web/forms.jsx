@@ -18,6 +18,7 @@ import {
   rememberPhotoLocation,
 } from "./photo-location";
 import { PhotoInput } from "./photo-input";
+import { ReviewPhoto } from "./review-photo";
 import { Metadata } from "./metadata";
 const empty = {
   title: "",
@@ -161,6 +162,43 @@ function ScanPhoto({ initial, select, busy }) {
     </div>
   );
 }
+function ScanStatus({ scan }) {
+  if (scan.state === "review" && !scan.target) {
+    const items = JSON.parse(scan.result);
+    const titles = items
+      .slice(0, 3)
+      .map((book) => book.title)
+      .filter(Boolean);
+    return (
+      <>
+        <small>
+          {scan.reviewRevision > 1
+            ? "Odłożone · Pozostało: "
+            : "Do sprawdzenia: "}
+          {items.length}
+        </small>
+        {titles.length > 0 && (
+          <small className="review-titles">{titles.join(" · ")}</small>
+        )}
+      </>
+    );
+  }
+  return (
+    <small>
+      {
+        {
+          waiting: "Czeka na agenta",
+          working: "Wyszukiwanie danych…",
+          review: "Do sprawdzenia",
+          failed: scan.target
+            ? "Wyszukiwanie nie powiodło się. Usuń zlecenie i ponów próbę."
+            : "Nie udało się rozpoznać. Dodaj zdjęcie ponownie.",
+        }[scan.state]
+      }
+    </small>
+  );
+}
+
 export function Scans({ db, show, reload, close }) {
   const { save, message, busy } = useSaving();
   return (
@@ -192,18 +230,7 @@ export function Scans({ db, show, reload, close }) {
                   : "Jedna książka"}
               {s.photoLocation && " · " + s.photoLocation}
             </strong>
-            <small>
-              {
-                {
-                  waiting: "Czeka na agenta",
-                  working: "Wyszukiwanie danych…",
-                  review: "Do sprawdzenia",
-                  failed: s.target
-                    ? "Wyszukiwanie nie powiodło się. Usuń zlecenie i ponów próbę."
-                    : "Nie udało się rozpoznać. Dodaj zdjęcie ponownie.",
-                }[s.state]
-              }
-            </small>
+            <ScanStatus scan={s} />
           </div>
           {s.state === "review" && (
             <button
@@ -216,15 +243,28 @@ export function Scans({ db, show, reload, close }) {
                 )
               }
             >
-              Sprawdź
+              {s.reviewRevision > 1 ? "Wróć do importu" : "Sprawdź"}
             </button>
           )}
           <button
             disabled={busy}
             onClick={() => {
-              if (confirm("Usunąć zlecenie i jego wyniki?"))
+              if (
+                confirm(
+                  s.hasPhoto
+                    ? "Usunąć import razem ze zdjęciem i pozostałymi pozycjami?"
+                    : "Usunąć zlecenie i jego wyniki?",
+                )
+              )
                 save(async () => {
-                  await api("/api/scans/" + s.id, undefined, "DELETE");
+                  await api(
+                    "/api/scans/" +
+                      s.id +
+                      "?reviewRevision=" +
+                      (s.reviewRevision ?? 1),
+                    undefined,
+                    "DELETE",
+                  );
                   await reload();
                   close();
                 });
@@ -254,16 +294,18 @@ function matchSeries(proposals, books) {
 function drafts(scan, db, proposals) {
   if (!scan || scan.target) return [];
   return proposals.map((v, i) => {
-    const { coverSource, ...fields } = v;
-    return prefillNumber({
+    const { coverSource, coverRemoved, ...fields } = v;
+    const row = {
       ...empty,
       ...fields,
       kind: v.kind || "Książka",
       language: v.language || "",
-      coverIndex: coverSource ? i + 1 : undefined,
+      coverIndex: coverSource && !coverRemoved ? i + 1 : undefined,
+      coverData: coverRemoved ? null : undefined,
       include: !!v.title && !same(db.books, v),
       key: i,
-    });
+    };
+    return scan.reviewRevision > 1 ? row : prefillNumber(row);
   });
 }
 function combine(a, b) {
@@ -313,7 +355,12 @@ function suggested(book, proposal) {
 export function Editor({ db, book, popup, close, open, navigate, reload }) {
   const { scan } = popup;
   const [type, setType] = useState(popup.type);
-  const proposals = scan ? matchSeries(JSON.parse(scan.result), db.books) : [];
+  const proposals =
+    scan?.reviewRevision > 1
+      ? JSON.parse(scan.result)
+      : scan
+        ? matchSeries(JSON.parse(scan.result), db.books)
+        : [];
   const proposal = scan?.target ? proposals[0] : null;
   const [images, setImages] = useState(0);
   const processing = (delta) => setImages((i) => i + delta);
@@ -344,6 +391,8 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
   );
   const [file, pick] = useState(),
     [rows, update] = useState(() => drafts(scan, db, proposals));
+  const selected = rows.filter((row) => row.include).length;
+  const left = rows.length - selected;
   const { save, busy, message, clearError } = useSaving();
   function changeMode(next) {
     clearError();
@@ -362,6 +411,19 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
   function submit(e) {
     e.preventDefault();
     if (type === "scan" && (!db.scanner || !file)) return;
+    const defer =
+      type === "review" && e.nativeEvent.submitter?.value === "defer";
+    if (
+      type === "review" &&
+      !defer &&
+      left &&
+      !confirm(
+        "Zakończyć import i pominąć niezaznaczone pozycje (" +
+          left +
+          ")? Aby do nich wrócić, wybierz „Zatwierdź i odłóż”.",
+      )
+    )
+      return;
     save(async () => {
       let result;
       switch (type) {
@@ -384,20 +446,23 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
           rememberPhotoLocation(v.photoLocation);
           break;
         case "review":
-          await api("/api/scans/" + scan.id + "/accept", {
+          await api("/api/scans/" + scan.id + (defer ? "/defer" : "/accept"), {
             photoLocation: v.photoLocation,
-            items: rows
-              .filter((r) => r.include)
-              .map((row) =>
-                row.publication
-                  ? {
-                      publication: row.publication,
-                      identifier: row.identifier,
-                      coverData: row.coverData,
-                      coverIndex: row.coverIndex,
-                    }
-                  : row,
-              ),
+            reviewRevision: scan.reviewRevision ?? 1,
+            items: defer
+              ? rows.map((row, i) => ({ ...row, position: i + 1 }))
+              : rows
+                  .filter((r) => r.include)
+                  .map((row) =>
+                    row.publication
+                      ? {
+                          publication: row.publication,
+                          identifier: row.identifier,
+                          coverData: row.coverData,
+                          coverIndex: row.coverIndex,
+                        }
+                      : row,
+                  ),
           });
           break;
         default:
@@ -409,7 +474,7 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
       else {
         close();
         if (type === "scan") navigate("scans");
-        if (type === "review") navigate("all");
+        if (type === "review") navigate(defer ? "scans" : "all");
       }
     });
   }
@@ -529,8 +594,8 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
                 </label>
                 {place}
                 <small>
-                  Po wysłaniu agent rozpozna książki w usłudze Codex i usunie
-                  zdjęcie. Przed zapisem sprawdzisz dane i okładki z katalogów.
+                  Agent rozpozna książki w usłudze Codex. Zdjęcie będzie
+                  dostępne do zakończenia lub usunięcia importu.
                 </small>
               </>
             ) : (
@@ -543,9 +608,10 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
         )}
         {type === "review" && (
           <>
+            <ReviewPhoto scan={scan} count={selected} total={rows.length} />
             {place}
             <p>
-              Miejsce dotyczy wszystkich zaznaczonych książek. Podobne tytuły są
+              Odznacz książki, które chcesz odłożyć. Możliwe duplikaty są
               domyślnie odznaczone. Sprawdź numery przed zapisem.
             </p>
             {rows.map((r, i) => {
@@ -680,7 +746,7 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
                 </fieldset>
               );
             })}
-            {(scan.mode !== "book" || !rows.length) && (
+            {rows.length < 100 && (scan.mode !== "book" || !rows.length) && (
               <button
                 type="button"
                 onClick={() =>
@@ -697,7 +763,14 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
           </>
         )}
         {message}
-        <footer>
+        {type === "review" && left > 0 && (
+          <small className="review-hint">
+            {selected
+              ? "„Zatwierdź” kończy import. „Zatwierdź i odłóż” dodaje zaznaczone książki i zachowuje pozostałe w zakładce Import."
+              : "Możesz odłożyć wszystkie pozycje i wrócić do nich w zakładce Import."}
+          </small>
+        )}
+        <footer className={type === "review" ? "review-actions" : ""}>
           <button type="button" onClick={close}>
             Anuluj
           </button>
@@ -717,7 +790,7 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
                 (type === "scan" && !file) ||
                 images > 0 ||
                 stale ||
-                (type === "review" && !rows.some((r) => r.include))
+                (type === "review" && !selected)
               }
             >
               {busy
@@ -725,8 +798,23 @@ export function Editor({ db, book, popup, close, open, navigate, reload }) {
                 : type === "scan"
                   ? "Wyślij do analizy"
                   : type === "review"
-                    ? "Zatwierdź (" + rows.filter((r) => r.include).length + ")"
+                    ? "Zatwierdź (" + selected + ")"
                     : "Zapisz"}
+            </button>
+          )}
+          {type === "review" && rows.length > 0 && (
+            <button
+              type="submit"
+              className="secondary defer"
+              value="defer"
+              disabled={busy || images > 0 || !left}
+              title={
+                left
+                  ? "Odłóż niezaznaczone pozycje"
+                  : "Odznacz pozycje, które chcesz odłożyć"
+              }
+            >
+              {selected ? "Zatwierdź i odłóż" : "Odłóż wszystkie"} ({left})
             </button>
           )}
         </footer>

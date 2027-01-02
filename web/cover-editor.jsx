@@ -84,7 +84,9 @@ export function CoverEditor({ value, on, proposal, scan, index = 0, busy }) {
               }
             >
               <Cover book={candidate} eager />
-              Wybierz z katalogu
+              {candidate.coverSource === "own"
+                ? "Przywróć okładkę"
+                : "Wybierz z katalogu"}
             </button>
           )}
           {value.coverSource &&

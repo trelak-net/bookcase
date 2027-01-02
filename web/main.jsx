@@ -15,6 +15,9 @@ import { PhotoInput } from "./photo-input";
 import { version } from "../package.json";
 import "./style.css";
 
+const repository = "https://github.com/trelak-net/bookcase";
+const development = version.includes("-dev");
+
 export function App({ initial = globalThis.bookcaseSnapshot }) {
   const [db, set] = useState(initial),
     [search, type] = useState(""),
@@ -497,7 +500,11 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
         <small className="source">
           Bookcase {version} ·{" "}
           <a
-            href={`https://github.com/trelak-net/bookcase/releases/tag/v${version}`}
+            href={
+              development
+                ? repository + "/blob/develop/CHANGELOG.md"
+                : repository + "/releases/tag/v" + version
+            }
             target="_blank"
             rel="noreferrer"
           >
@@ -505,7 +512,9 @@ export function App({ initial = globalThis.bookcaseSnapshot }) {
           </a>{" "}
           ·{" "}
           <a
-            href={`https://github.com/trelak-net/bookcase/tree/v${version}`}
+            href={
+              repository + "/tree/" + (development ? "develop" : "v" + version)
+            }
             target="_blank"
             rel="noreferrer"
           >

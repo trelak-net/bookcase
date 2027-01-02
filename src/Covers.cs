@@ -11,7 +11,7 @@ static class Covers
         if (span.StartsWith("RIFF"u8) && span[8..].StartsWith("WEBP"u8)) return "image/webp";
         throw new Invalid("Nieprawidłowy format okładki.");
     }
-    static byte[] Decode(JsonElement data)
+    internal static byte[] Decode(JsonElement data)
     {
         if (data.ValueKind != JsonValueKind.String || !data.TryGetBytesFromBase64(out var image)) throw new Invalid("Nie udało się odczytać okładki.");
         Mime(image);

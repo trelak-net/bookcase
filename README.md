@@ -132,9 +132,15 @@ If there is one distinct ISBN or ISSN suggestion, the form fills an empty identi
 
 If catalog categories are missing, the worker can suggest up to three Polish categories from the title, author and subtitle. The form marks these suggestions for review. You can change or remove them before you save.
 
-The upload limit is 12 MiB. Bookcase keeps up to 100 images and 96 MiB in `BOOKCASE_DATA/pending-photos`. Exclude this temporary directory from backups. Waiting photos survive service restarts and have no deadline. The server removes the JPEG when the worker confirms recognition, submits the result or reports failure. Deleting the job also removes the JPEG. The worker removes its temporary files after recognition, including on error.
+### Review a photo in stages
 
-Bookcase stores the job status, the selected location, the proposed details and any catalog covers for review. Only an accepted review adds copies. When you accept or delete a job, Bookcase removes its temporary covers.
+Go to **Import → Sprawdź**. Select **Pokaż zdjęcie** to inspect the uploaded photo. Use **+** and **−** to zoom. Select the percentage to fit the image to the window. Close the preview to continue editing.
+
+- **Zatwierdź** adds the selected copies and closes the import. If some entries are unchecked, Bookcase asks you to confirm that you want to discard them.
+- **Zatwierdź i odłóż** adds the selected copies and keeps the unchecked entries, edits, covers, location and photo. Clear all checkboxes to use **Odłóż wszystkie**.
+- Select **Wróć do importu** in **Import** to continue. Only the remaining entries appear. You can repeat this procedure. If another tab has saved the review, reload the page before continuing.
+
+The upload limit is 12 MiB. Bookcase keeps up to 100 photos and 96 MiB in `BOOKCASE_DATA/pending-photos`, including photos held for review. Exclude this temporary directory from backups. Photos survive service restarts and have no waiting deadline. The server removes the JPEG when you finish or delete the import, or when the worker reports failure. The worker removes its own temporary files after recognition, including on error. Older reviews can have no photo.
 
 ### Complete an existing entry
 
@@ -155,7 +161,7 @@ The `search` tool accepts a string named `query`. The `fetch` tool accepts a cop
 Bookcase uses semantic version numbers and Git tags of the form `vMAJOR.MINOR.PATCH`. Before a release, update the version in `Bookcase.csproj`, `package.json`, `package-lock.json` and `worker/agent.py`. Add the changes and upgrade steps to `CHANGELOG.md`. The worker tests check that the versions match. Publish the release from the tested tag.
 
 - `src/schema.sql` separates publications, series, copies, loans and jobs and covers. The pair `source` and `external_id` identifies an imported copy.
-- `src/Catalog.cs` contains the catalog and loan operations. `src/Series.cs` manages series membership and shared volume counts. `src/Scans.cs` handles jobs and review. `src/Proposals.cs` checks suggestions and `src/Covers.cs` stores and serves images. `src/Mcp.cs` implements the read-only tools.
+- `src/Catalog.cs` contains the catalog and loan operations. `src/Series.cs` manages series membership and shared volume counts. `src/Scans.cs` handles jobs and photo access. `src/Reviews.cs` saves partial reviews. `src/Proposals.cs` checks suggestions and `src/Covers.cs` stores and serves images. `src/Mcp.cs` implements the read-only tools.
 - `web/` contains the React components. `ops/` contains the CSV importer and service configuration. The worker runs separately. The browser loads DM Sans and Source Serif 4 from the application. The [font files and licenses](web/fonts) are in the repository.
 
 Run the tests from the repository root. The API tests use an in-process server with a temporary database. The worker tests use a substitute for Codex.
@@ -167,7 +173,7 @@ python3 tests/worker.py
 npm test
 ```
 
-To test an export, run `npm test -- ../Bookcase.html`. With Playwright Chromium installed, run `node tests/browser.mjs ../Bookcase.html` to check navigation at mobile and desktop widths. Run `node tests/camera.mjs` to test photo selection, preview and submission with a simulated camera file and a local test catalog.
+To test an export, run `npm test -- ../Bookcase.html`. With Playwright Chromium installed, run `node tests/browser.mjs ../Bookcase.html` to check navigation at mobile and desktop widths. Run `node tests/camera.mjs` to test photo selection, preview and submission with a simulated camera file. After the API tests, run `node tests/review.mjs` to check the review and resume workflow with a temporary local server.
 
 ## License
 

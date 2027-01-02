@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS loans(
 CREATE UNIQUE INDEX IF NOT EXISTS open_loan ON loans(copy) WHERE returned IS NULL;
 CREATE TABLE IF NOT EXISTS scans(
  id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL CHECK(mode IN ('book','group')),
- photo_location INTEGER REFERENCES photo_locations,
+ photo_location INTEGER REFERENCES photo_locations, review_revision INTEGER NOT NULL DEFAULT 1,
  state TEXT NOT NULL, lease TEXT, expires INTEGER, result TEXT, created TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS imports(source TEXT PRIMARY KEY, added TEXT NOT NULL);

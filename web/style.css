@@ -647,6 +647,91 @@ kbd {
 .job div {
   flex: 1;
 }
+.review-titles {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.review-photo {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #fffefa;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0;
+}
+.review-photo button {
+  color: var(--green);
+  font-weight: 650;
+  font-size: 14px;
+}
+.review-photo img {
+  width: 54px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.review-photo small {
+  text-align: right;
+  white-space: nowrap;
+}
+@media (max-width: 374px) {
+  .review-photo svg {
+    display: none;
+  }
+  .review-photo img {
+    width: 40px;
+  }
+}
+dialog.photo-viewer {
+  width: 96vw;
+  max-width: 1440px;
+  height: 94dvh;
+  max-height: 94dvh;
+  background: #13231f;
+  color: white;
+  overflow: hidden;
+}
+.photo-viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.viewer-actions {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+}
+.viewer-actions button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 11px;
+  font-size: 20px;
+  background: #ffffff19;
+  border-radius: 10px;
+}
+.viewer-actions button:nth-child(2) {
+  font-size: 14px;
+}
+.viewer-actions button:hover {
+  color: white;
+  background: #ffffff30;
+}
+.viewer-actions button:last-child {
+  margin-left: auto;
+}
+.viewer-image {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.viewer-image img {
+  display: block;
+  object-fit: contain;
+}
 .job small,
 form small,
 .details small {
@@ -849,6 +934,28 @@ footer {
   justify-content: flex-end;
   gap: 12px;
   padding-top: 8px;
+}
+.review-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.review-actions button:first-child {
+  margin-right: auto;
+}
+.review-actions .defer {
+  color: var(--green);
+}
+@media (max-width: 600px) {
+  .review-actions {
+    display: grid;
+    grid-template-columns: auto 1fr;
+  }
+  .review-actions .defer {
+    grid-column: 1 / -1;
+  }
+  .review-actions button {
+    padding-inline: 8px;
+  }
 }
 .notice,
 [role="alert"] {

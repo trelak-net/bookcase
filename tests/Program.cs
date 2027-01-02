@@ -94,6 +94,7 @@ try
     await Send("/api/scans/book", new byte[5], 400);
     await Send("/api/scans/group", jpeg, 400, photoLocation: new string('y', 101));
     await Send("/api/scans/group", jpeg, photoLocation: "Łódź + Łąka / 2");
+    await Send("/api/scans/1/photo", status: 404);
     var queue = await Send("/api/catalog");
     Check(queue.GetProperty("photoLocations").GetArrayLength() == 3, "Deduplicate locations");
     Check(queue.GetProperty("scans")[0].GetProperty("photoLocation").GetString() == "Łódź + Łąka / 2", "Decode location header");
@@ -108,14 +109,20 @@ try
     await Send("/worker/1/recognized", new { lease = "old" }, 409, scanToken);
     Check(File.Exists(Photo(1)), "A stale worker cannot delete a photo");
     await Send("/worker/1/recognized", new { lease }, token: scanToken);
-    Check(!File.Exists(Photo(1)), "Delete before catalog search");
+    Check(File.Exists(Photo(1)), "Keep the photo through catalog search");
+    await Send("/api/scans/1/photo", status: 404);
     var rows = new[] { new { title = "A", kind = "Album", box = new[] { 12, 10, 9, 65 } }, new { title = "B", kind = "Album", box = new[] { 23, 10, 9, 65 } } };
     await Send("/worker/1", new { lease = "old", items = rows }, 409, scanToken);
     await Send("/worker/1", new { lease, items = rows }, token: scanToken);
+    using var previewPhoto = await client.GetAsync("/api/scans/1/photo");
+    Check(previewPhoto.Headers.CacheControl?.NoStore == true && previewPhoto.Content.Headers.ContentType?.MediaType == "image/jpeg"
+        && (await previewPhoto.Content.ReadAsByteArrayAsync()).SequenceEqual(jpeg), "Review image is private and served separately");
     Check(!(await Send("/api/catalog")).ToString().Contains("box"), "Discard location data");
     Check((await Send("/api/catalog")).GetProperty("books").GetArrayLength() == 2, "No automatic changes");
     await Send("/api/scans/1/accept", new { items = new object[] { rows[0], new { title = "", kind = "Książka" } } }, 400);
     await Send("/api/scans/1/accept", new { items = rows });
+    Check(!File.Exists(Photo(1)), "Final acceptance removes the photo");
+    await Send("/api/scans/1/photo", status: 404);
     await Send("/api/scans/1/accept", new { items = rows }, 404);
     var catalog = await Send("/api/catalog");
     Check(catalog.GetProperty("books").GetArrayLength() == 4 && catalog.GetProperty("scans").GetArrayLength() == 0, "Atomic import and cleanup");
@@ -156,6 +163,8 @@ try
         summaryUrl = "https://example.org/book"
     };
     await Send($"/worker/{lookupId}", new { lease = queryJob.GetProperty("lease"), items = new[] { proposed } }, token: scanToken);
+    await Send($"/api/scans/{lookupId}/photo", status: 404);
+    await Send($"/api/scans/{lookupId}/defer", new { items = new[] { new { position = 1, include = false } } }, 400);
     var artReview = (await Send("/api/catalog")).GetProperty("scans")[0];
     var data = JsonSerializer.Deserialize<JsonElement>(artReview.GetProperty("result").GetString()!)[0];
     Check(!data.GetProperty("categoriesInferred").GetBoolean() && data.GetProperty("categories")[0].GetString() == "Art", "Prefer catalog categories");
@@ -206,12 +215,53 @@ try
     var toCancel = (await Send("/api/scans/book", jpeg)).GetProperty("id").GetInt64();
     await Send($"/api/scans/{toCancel}", method: "DELETE");
     Check(!File.Exists(Photo(toCancel)), "Deleting a waiting job removes its photo");
+    var reviewId = (await Send("/api/scans/group", jpeg)).GetProperty("id").GetInt64();
+    var batch = "/api/scans/" + reviewId;
+    var group = await Send("/worker/claim", new { }, token: scanToken);
+    var otherImage = jpeg.ToArray();
+    otherImage[5] = 123;
+    await Send($"/worker/{reviewId}", new
+    {
+        lease = group.GetProperty("lease"),
+        items = new object[] { proposed, new { title = "Keep", proposed.kind, proposed.sources, proposed.coverSource, coverData = otherImage }, proposed }
+    }, token: scanToken);
+    var first = new { position = 1, include = true, title = "First", kind = "Album", coverIndex = 1 };
+    var later = new { position = 2, include = false, title = "Corrected", kind = "Album", coverIndex = 2, categories = new[] { "Design" } };
+    var last = new { position = 3, include = false, title = "Third", kind = "Album", coverData = jpeg };
+    await Send(batch + "/defer", new { items = new[] { first } }, 400);
+    await Send(batch + "/defer", new { items = new object[] { first, later, new { position = 3, include = true, title = "" } } }, 400);
+    Check((await Send("/api/catalog")).GetProperty("books").GetArrayLength() == 5 && File.Exists(Photo(reviewId)) &&
+        (await client.GetByteArrayAsync(batch + "/cover/0")).SequenceEqual(jpeg), "Invalid partial import rolls back copies and covers");
+    var partial = new
+    {
+        reviewRevision = 1,
+        photoLocation = "Reading room",
+        items = new object[] { first, later, last,
+        new { position = 4, include = false, title = "Manual", kind = "Album" } }
+    };
+    await Send(batch + "/defer", partial);
+    await Send(batch + "/defer", partial, 409);
+    await Send(batch + "/accept", new { items = rows }, 409);
+    await Send(batch + "?reviewRevision=1", method: "DELETE", status: 409);
+    var saved = await Send("/api/catalog");
+    var deferred = saved.GetProperty("scans")[0];
+    var drafts = JsonSerializer.Deserialize<JsonElement>(deferred.GetProperty("result").GetString()!);
+    Check(deferred.GetProperty("hasPhoto").GetBoolean() && deferred.GetProperty("reviewRevision").GetInt32() == 2 &&
+        deferred.GetProperty("photoLocation").GetString() == "Reading room", "Partial review retains photo and location");
+    Check(saved.GetProperty("books").GetArrayLength() == 6 && saved.GetProperty("books")[5].GetProperty("title").GetString() == "First" &&
+        drafts.GetArrayLength() == 3 && drafts[0].GetProperty("title").GetString() == "Corrected" && drafts[0].GetProperty("categories")[0].GetString() == "Design" &&
+        drafts[1].GetProperty("coverSource").GetString() == "own" && !drafts[1].TryGetProperty("coverData", out _) &&
+        drafts[2].GetProperty("title").GetString() == "Manual", "Only the selected row is imported and edits survive");
+    Check((await client.GetByteArrayAsync(batch + "/cover/0")).SequenceEqual(otherImage) &&
+        (await client.GetByteArrayAsync(batch + "/cover/1")).SequenceEqual(jpeg), "Covers follow their new row numbers");
+    await Send(batch + "/cover/2", status: 404);
+    await Send(batch + "/defer", new { reviewRevision = 2, items = Enumerable.Range(1, 3).Select(position => new { position, include = false }) });
     var replacement = await Send("/api/scans/book", jpeg);
     Check(replacement.GetProperty("id").GetInt64() > 2, "Prevent reuse of a cancelled scan ID");
     await Send("/api/scans/2", status: 404, method: "DELETE");
     await Send("/api/scans/2/accept", new { items = rows }, 404);
     var pending = (await Send("/api/catalog")).GetProperty("scans");
-    Check(pending.GetArrayLength() == 1, "Stale actions left the new upload intact");
+    Check(pending.GetArrayLength() == 2, "Stale actions left the new upload intact");
     Environment.SetEnvironmentVariable("BOOKCASE_MCP_TOKEN", null);
     Environment.SetEnvironmentVariable("BOOKCASE_SCAN_TOKEN", null);
     await Send("/mcp", query, 404, mcpToken);
@@ -225,7 +275,7 @@ try
     using var queueCmd = queueDb.CreateCommand();
     queueCmd.CommandText = "SELECT count(*) FROM scans WHERE state='waiting' AND expires IS NULL";
     Check((long)queueCmd.ExecuteScalar()! == 1, "Waiting photos have no deadline");
-    queueCmd.CommandText = "UPDATE scans SET created=datetime('now','-2 days'), expires=unixepoch()-1";
+    queueCmd.CommandText = "UPDATE scans SET created=datetime('now','-2 days'), expires=unixepoch()-1 WHERE state='waiting'";
     queueCmd.ExecuteNonQuery();
     File.WriteAllBytes(Photo(9999), jpeg);
     using var upgraded = Bookcase.Build([], b => b.WebHost.UseTestServer());
@@ -233,6 +283,16 @@ try
     using var upgradedClient = upgraded.GetTestClient();
     var after = await upgradedClient.GetFromJsonAsync<JsonElement>("/api/catalog");
     Check(after.GetProperty("scans")[0].GetProperty("state").GetString() == "waiting" && !File.Exists(Photo(9999)), "Restore old waiting jobs and remove orphan files");
+    Check(after.GetProperty("scans")[1].GetProperty("reviewRevision").GetInt32() == 3 &&
+        (await upgradedClient.GetByteArrayAsync(batch + "/photo")).SequenceEqual(jpeg), "Postponed photo survives restart");
+    upgradedClient.DefaultRequestHeaders.Add("X-Bookcase", "1");
+    var finish = await upgradedClient.PostAsJsonAsync(batch + "/accept", new
+    {
+        reviewRevision = 3,
+        items = new[] { new { title = "Corrected", kind = "Album", coverIndex = 1 } }
+    });
+    Check(finish.IsSuccessStatusCode && !File.Exists(Photo(reviewId)) &&
+        (await upgradedClient.GetByteArrayAsync("/api/books/7/cover")).SequenceEqual(otherImage), "Finish after restart and promote the right cover");
     upgradedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", scanToken);
     async Task<JsonElement> ClaimAgain()
     {
@@ -246,8 +306,9 @@ try
     Check(retried.GetProperty("id").GetInt64() == queuedId && retried.GetProperty("jpeg").GetBytesFromBase64().SequenceEqual(jpeg)
         && retried.GetProperty("lease").GetString() != beforeExpiry.GetProperty("lease").GetString(), "Retry interrupted recognition with a fresh lease");
     var done = await upgradedClient.PostAsJsonAsync($"/worker/{queuedId}", new { lease = retried.GetProperty("lease"), items = rows.Take(1) });
-    Check(done.IsSuccessStatusCode && !Directory.EnumerateFiles(uploads).Any(), "An older worker can complete a restored scan");
-    Check(after.GetProperty("books").GetArrayLength() == 5, "Preserve catalog during upgrade");
+    Check(done.IsSuccessStatusCode && File.Exists(Photo(queuedId)), "An older worker can complete a restored scan");
+    Check((await upgradedClient.DeleteAsync($"/api/scans/{queuedId}")).IsSuccessStatusCode && !Directory.EnumerateFiles(uploads).Any(), "Deleting a review removes its photo");
+    Check(after.GetProperty("books").GetArrayLength() == 6, "Preserve catalog during upgrade");
     Check(after.GetProperty("photoLocations").GetArrayLength() == 4 && after.GetProperty("books")[3].GetProperty("photoLocation").GetString() == "Łódź + Łąka / 2", "Remember saved names and copy locations");
     await upgraded.StopAsync();
 
@@ -288,6 +349,10 @@ try
     Check(copy.GetProperty("id").GetInt64() == 9 && copy.GetProperty("person").GetString() == "Reader" && copy.GetProperty("identifier").GetString() == "0378-5955", "Migrate copies and loans");
     var review = migratedData.GetProperty("scans");
     Check(review.GetArrayLength() == 1 && review[0].GetProperty("mode").GetString() == "group" && review.ToString().Contains("Test") && !review.ToString().Contains("Left"), "Migrate only review text");
+    Check(!review[0].GetProperty("hasPhoto").GetBoolean(), "Older reviews can have no photo");
+    migratedClient.DefaultRequestHeaders.Add("X-Bookcase", "1");
+    var legacySave = await migratedClient.PostAsJsonAsync("/api/scans/12/defer", new { items = new[] { new { position = 1, include = false } } });
+    Check(legacySave.IsSuccessStatusCode && (await migratedClient.GetAsync("/api/scans/12/photo")).StatusCode == System.Net.HttpStatusCode.NotFound, "Older reviews support deferral without a photo");
     cmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name IN ('shelves','photos','old_scans','old_copies')";
     Check((long)cmd.ExecuteScalar()! == 0, "Remove legacy storage");
     cmd.CommandText = "SELECT seq FROM sqlite_sequence WHERE name='scans'";

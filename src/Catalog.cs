@@ -110,14 +110,19 @@ static class Catalog
     }
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/catalog", (Database db) => new
+        app.MapGet("/api/catalog", (Database db, Uploads uploads) => new
         {
             books = Books(db),
             photoLocations = db.Rows("SELECT name FROM photo_locations").Select(r => (string)r["name"]!),
             scans = db.Rows("""
-                SELECT s.id,s.mode,s.state,s.created,s.result,q.copy AS target,q.revision AS targetRevision,coalesce(pl.name,'') AS photoLocation
+                SELECT s.id,s.mode,s.state,s.created,s.result,s.review_revision AS reviewRevision,
+                       q.copy AS target,q.revision AS targetRevision,coalesce(pl.name,'') AS photoLocation
                 FROM scans s LEFT JOIN lookups q ON q.scan=s.id LEFT JOIN photo_locations pl ON pl.id=s.photo_location ORDER BY s.id DESC
-                """),
+                """).Select(row =>
+                {
+                    row["hasPhoto"] = row["target"] == null && (string)row["state"]! == "review" && uploads.HasPhoto((long)row["id"]!);
+                    return row;
+                }),
             scanner = Access.Enabled("SCAN_TOKEN")
         });
         app.MapPost("/api/books", (Database db, JsonElement b) => new { id = db.Write(() => Create(db, b, "manual", PhotoLocations.Resolve(db, b.Text("photoLocation", 100)))) });

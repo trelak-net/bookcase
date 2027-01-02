@@ -41,7 +41,13 @@ assert.match(render(App, { initial: db }), /Miasta · 3\/4/);
 const { version } = JSON.parse(fs.readFileSync("package.json", "utf8"));
 const home = render(App, { initial: db });
 assert.ok(home.includes("Bookcase " + version));
-assert.ok(home.includes("releases/tag/v" + version));
+assert.ok(
+  home.includes(
+    version.includes("-dev")
+      ? "blob/develop/CHANGELOG.md"
+      : "releases/tag/v" + version,
+  ),
+);
 assert.match(render(Details, { book: example, db }), /Źródło opisu/);
 const copies = {
   ...db,

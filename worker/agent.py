@@ -14,7 +14,7 @@ from pathlib import Path
 
 from enrich import CATEGORY_RULE, TEXT, enrich, many
 
-VERSION = "0.2.0"
+VERSION = "0.3.0-dev.1"
 FIELDS = ["title", "author", "language", "kind", "identifier", "publisher", "subtitle"]
 PROPS = {key: TEXT for key in FIELDS}
 PROPS["inferredCategories"] = many(TEXT)
@@ -148,7 +148,7 @@ def process(base, token):
                 if error.code == 409:
                     return True
             except (OSError, ValueError):
-                # The final result also removes the pending photo.
+                # The server also checks the lease on the final result.
                 pass
         result["items"] = enrich(items, deadline)
     except (

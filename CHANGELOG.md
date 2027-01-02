@@ -1,5 +1,16 @@
 # Bookcase release history
 
+## [0.3.0-dev.1] - Development
+
+- Open and enlarge the import photo while checking a book. Close the preview to return to the same part of the form.
+- Select **Zatwierdź i odłóż** to add the selected copies and keep the remaining entries for later. The review keeps corrections, covers, the photo and its location. Select **Wróć do importu** in **Import** to continue.
+- If another tab saves the same review, Bookcase rejects the outdated submission. Reload the page to see the latest entries.
+- The server keeps photos in `BOOKCASE_DATA/pending-photos` through review. It removes the photo when you finish or delete the import, or when the worker reports failure.
+
+### Upgrade from 0.2.0
+
+Back up SQLite before the upgrade. Keep the existing data directory. On startup, the server adds a revision number to each import. Update the server and web assets together, then reload the page. Older reviews support partial imports even if the previous server already removed the photo.
+
 ## [0.2.0] - 2026-12-31
 
 ### Changes since 0.1.0
@@ -30,5 +41,6 @@ This tag identifies the last revision before the first published release.
 - Review catalog descriptions, covers, series and possible identifiers. Add a personal cover photo.
 - Use the read-only MCP search and retrieval tools.
 
+[0.3.0-dev.1]: https://github.com/trelak-net/bookcase/compare/v0.2.0...develop
 [0.2.0]: https://github.com/trelak-net/bookcase/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/trelak-net/bookcase/tree/v0.1.0
